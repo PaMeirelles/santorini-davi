@@ -4,10 +4,9 @@ import json
 from pathlib import Path
 import time
 import numpy as np
-import os
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from context import HERE, BASE, DATASET, JOKER_RUN, RECORD, CONTEXT_RECORD, PLANE_NAMES, context_records, canonical_key
+from context import HERE, BASE, DATASET, JOKER_RUN, RECORD, CONTEXT_RECORD, INPUT_PLANES, PLANE_NAMES, context_records, canonical_key
 
 
 def sha(path):
@@ -24,16 +23,12 @@ def main():
     manifest = JOKER_RUN / 'dataset.json'
     if manifest.exists() or target.exists():
         raise RuntimeError('Refusing to overwrite prepared context data')
-    # Joker 3.0.0 was trained on exactly this frozen Raven 2.3.9 corpus. A different corpus is
-    # allowed only with DAVI_ALLOW_NEW_CORPUS=1 (and is then a different model, not Joker 3.0.0).
     frozen = json.loads((BASE.parent / 'docs/provenance/joker-context-dataset.json').read_text())['source_sha256']
-    source = {'outputs': {} if os.environ.get('DAVI_ALLOW_NEW_CORPUS') == '1'
-              else {k: {'sha256': v} for k, v in frozen.items()}}
     fingerprints = {}
     for name in ('samples.bin', 'accepted-games.jsonl', 'train-indices.npy',
                  'validation-indices.npy', 'dataset.json', 'split-audit.json'):
         digest = sha(DATASET / name)
-        if name in source['outputs'] and digest != source['outputs'][name]['sha256']:
+        if digest != frozen[name]:
             raise ValueError(f'Frozen source changed: {name}')
         fingerprints[name] = digest
     audit = json.loads((DATASET / 'split-audit.json').read_text())
@@ -63,8 +58,8 @@ def main():
     if cursor != len(rows) or temporary.stat().st_size != len(rows) * 4:
         raise ValueError('Sidecar alignment/length mismatch')
     temporary.replace(target)
-    result = {'status': 'prepared; no training started', 'input_planes': 35,
-              'phase_planes': '28-30 unchanged', 'context_planes': dict(enumerate(PLANE_NAMES, 31)),
+    result = {'status': 'prepared; no training started', 'input_planes': INPUT_PLANES,
+              'phase_planes': {28: 'move', 29: 'build', 30: 'extra build', 35: 'pre-move'}, 'context_planes': dict(enumerate(PLANE_NAMES, 31)),
               'record_dtype': CONTEXT_RECORD.descr, 'absent_square': -1,
               'source_dataset': str(DATASET), 'source_sha256': fingerprints,
               'baseline_architecture_sha256': sha(BASE / 'network_31.py'),

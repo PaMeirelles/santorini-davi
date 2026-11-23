@@ -36,7 +36,7 @@ class SantoriniZeroNet(nn.Module):
 
         # Shared Representation (Extracts board features)
         self.shared_conv = nn.Sequential(
-            nn.Conv2d(in_channels=35, out_channels=64, kernel_size=3, padding=1),
+            nn.Conv2d(in_channels=36, out_channels=64, kernel_size=3, padding=1),
             nn.BatchNorm2d(64),
             nn.ReLU(),
             nn.Conv2d(in_channels=64, out_channels=128, kernel_size=3, padding=1),

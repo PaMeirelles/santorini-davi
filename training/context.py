@@ -1,4 +1,4 @@
-"""Four additional context planes; no phase, action or target changes."""
+"""Joker context plus a dedicated pre-move phase for frozen Raven rows."""
 from dataclasses import dataclass, replace
 import importlib.util
 from pathlib import Path
@@ -16,6 +16,8 @@ import raven_pipeline as baseline  # 31-plane Raven encoding, RECORD and archite
 RECORD = baseline.RECORD
 CONTEXT_RECORD = np.dtype([('active_worker', 'i1'), ('movement_origin', 'i1'),
                            ('previous_build', 'i1'), ('prometheus_prebuilt', 'u1')])
+INPUT_PLANES = 36
+PRE_MOVE_PLANE = 35
 PLANE_NAMES = ('active_worker', 'movement_origin', 'previous_build', 'prometheus_prebuilt')
 
 
@@ -119,13 +121,29 @@ def context_planes(records):
     return result.reshape(-1, 4, 5, 5)
 
 
-def tensorize(rows, contexts, device='cpu'):
+def joker_tensorize(rows, contexts, device='cpu'):
     import torch
     if len(rows) != len(contexts):
         raise ValueError('Rows/context alignment mismatch')
     original, values, policies = baseline.tensorize(rows, device)
     extra = torch.from_numpy(context_planes(contexts)).to(device)
     return torch.cat((original, extra), dim=1), values, policies
+
+
+def pre_move_mask(rows):
+    positions = rows['position']
+    active_god = np.where(positions[:, 50] == ord('0'), positions[:, 51], positions[:, 52])
+    # Raven used phase 2 for both extra builds and Prometheus's pre-move decision.
+    return (rows['phase'] == 2) & (active_god == ord('9'))
+
+
+def tensorize(rows, contexts, device='cpu'):
+    import torch
+    inputs, values, policies = joker_tensorize(rows, contexts, device)
+    pre_move = torch.as_tensor(pre_move_mask(rows), device=device, dtype=inputs.dtype)
+    inputs[:, 30] *= 1 - pre_move[:, None, None]
+    phase = pre_move[:, None, None, None].expand(-1, 1, 5, 5)
+    return torch.cat((inputs, phase), dim=1), values, policies
 
 
 def transform_context(context, transform):
@@ -143,11 +161,11 @@ def canonical_context_key(position, phase, context):
                for t in range(8))
 
 
-def load_model():
-    """Same network, only the first convolution grows from 31 to 35 inputs."""
+def load_model(input_planes=INPUT_PLANES):
+    """Same network with the Sage input width."""
     import torch.nn as nn
     model = baseline.load_architecture()()
     old = model.shared_conv[0]
-    model.shared_conv[0] = nn.Conv2d(35, old.out_channels, old.kernel_size,
+    model.shared_conv[0] = nn.Conv2d(input_planes, old.out_channels, old.kernel_size,
                                     stride=old.stride, padding=old.padding, bias=old.bias is not None)
     return model

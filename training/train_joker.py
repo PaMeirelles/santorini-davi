@@ -1,4 +1,4 @@
-"""Train the requested four-context-plane model on EXACT Raven 2.3.9 games/splits."""
+"""Train Sage on the exact Raven 2.3.9 games and split."""
 import argparse
 import ctypes
 import datetime as dt
@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import random
 import shutil
+import subprocess
 import sys
 import time
 import traceback
@@ -16,7 +17,7 @@ import numpy as np
 
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE))
-from context import RECORD, CONTEXT_RECORD, DATASET, JOKER_RUN as HERE, context_planes, tensorize as encode
+from context import RECORD, CONTEXT_RECORD, DATASET, INPUT_PLANES, JOKER_RUN as HERE, tensorize as encode
 HERE.mkdir(parents=True, exist_ok=True)
 
 
@@ -80,7 +81,7 @@ def tensorize(rows, device): return encode(rows, rows['turn_context'], device)
 
 
 def load_architecture():
-    spec = importlib.util.spec_from_file_location('context35_frozen_network', SOURCE / 'network.py')
+    spec = importlib.util.spec_from_file_location('sage_network', SOURCE / 'network.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module.SantoriniZeroNet
@@ -106,16 +107,21 @@ def main():
         for name, expected in dataset['source_sha256'].items():
             if sha(DATASET / name) != expected: raise ValueError(f'Frozen source changed: {name}')
         if sha(HERE / 'context.bin') != dataset['context_sha256']: raise ValueError('Context changed')
+        frozen = json.loads((SOURCE.parent / 'docs/provenance/joker-context-dataset.json').read_text())['source_sha256']
+        if dataset['source_sha256'] != frozen or dataset['input_planes'] != INPUT_PLANES:
+            raise ValueError('Sage requires its own prepared manifest and the exact Raven 2.3.9 corpus')
         assert json.loads((DATASET / 'split-audit.json').read_text())['remaining_full_d4_overlap'] == 0
         import torch
         assert torch.cuda.is_available(), 'CUDA required'
         run = {'at': now(), 'pid': os.getpid(), 'python': sys.executable,
                'torch': torch.__version__, 'gpu': torch.cuda.get_device_name(0),
                'dataset': str(DATASET), 'dataset_manifest_sha256': sha(HERE / 'dataset.json'),
-               'scope': 'Exact Raven 2.3.9 accepted games and split; four additional input planes only',
+               'source_commit': subprocess.check_output(
+                   ['git', '-C', str(SOURCE.parent), 'rev-parse', 'HEAD'], text=True).strip(),
+               'scope': 'Exact Raven 2.3.9 accepted games and split; Joker context and distinct Prometheus pre-move phase',
                'comparison_note': 'Compare with Raven 2.3.9; comparison with Cypher 3.0 also changes the corpus',
                'games': 150282, 'result_counts': {'N': 143792, 'T': 4872, 'I': 1618},
-               'input_planes': 35, 'train_samples': 7662868, 'validation_samples': 1460783,
+               'input_planes': INPUT_PLANES, 'train_samples': 7662868, 'validation_samples': 1460783,
                'recipe': {'epochs': 15, 'batch_size': 256, 'optimizer': 'Adam', 'learning_rate': .001,
                           'seed': 42, 'initialization': 'from scratch', 'precision': 'float32',
                           'sample_weights': 'uniform', 'value_loss': 'BCEWithLogitsLoss',

@@ -1,0 +1,42 @@
+{
+  "version": "Davi 4.0.0 Sage",
+  "training_games": 150282,
+  "training_input_planes": 36,
+  "dataset_manifest_sha256": "6c619a5300318922ae7397b4238d7989679d4e378bb509ee289375c01b489bb4",
+  "selected_epoch": 4,
+  "best_validation_metrics": {
+    "at": "2026-11-23T12:42:41.998973+00:00",
+    "epoch": 4,
+    "train_value_loss": 0.47029115760194223,
+    "train_policy_loss": 0.9591497885714156,
+    "validation_value_loss": 0.514768087785888,
+    "validation_policy_loss": 1.0746102555568786,
+    "validation_value_accuracy": 0.734073438696918,
+    "validation_policy_accuracy": 0.606040732949384,
+    "seconds": 164.37598949999665,
+    "best": true
+  },
+  "pre_move_policy_imitation": {
+    "Sage": {
+      "samples": 51317,
+      "policy_loss": 1.3148604549766605,
+      "policy_accuracy": 0.564783599976616
+    },
+    "Joker": {
+      "samples": 51317,
+      "policy_loss": 1.315065616271687,
+      "policy_accuracy": 0.5717793323849797
+    }
+  },
+  "executable": "C:\\Users\\rafae\\CLionProjects\\santorini-davi-sage\\engine\\build\\Davi_4.0.0_Sage.exe",
+  "executable_sha256": "b312a2b7aa5fb90ad7c1fb285d993f1e7f3531f8fcb14df863a8d90f1e7a7e3f",
+  "torchscript": "C:\\Users\\rafae\\CLionProjects\\santorini-davi-sage\\engine\\build\\santorini_evaluator.pt",
+  "torchscript_sha256": "b38ab9217b4a6e135ec18d06bb590f7a95fafb4aea6d770eb009bc3065a9be24",
+  "weights_sha256": "5865bc042b45cea1ca4d3c8940df27d1e7627a20249971c557baac0425116d5d",
+  "protocol_validation": {
+    "legal_moves": 8,
+    "optional_pre_builds": 4
+  },
+  "training_source_commit": "e5508c81e84e68b279b83033ce2625d7c98623f3",
+  "source_commit": "ec2b989fd9f470a84769867bfa3c8ccb096befa4"
+}

@@ -64,7 +64,7 @@ namespace Santorini {
     // Make sure it takes phase_idx
     inline NNOutput evaluate_board_nn(const Board& b, int phase_idx) {
         // STATIC tensor prevents thousands of memory allocations per second
-        static torch::Tensor cpu_tensor = torch::zeros({1, 35, 5, 5}, torch::kFloat32);
+        static torch::Tensor cpu_tensor = torch::zeros({1, 36, 5, 5}, torch::kFloat32);
         cpu_tensor.zero_(); // Clear previous iteration's data
         auto tensor_acc = cpu_tensor.accessor<float, 4>();
 
@@ -114,12 +114,10 @@ namespace Santorini {
             }
         }
 
-        // Apply correct Phase plane
-        if (phase_idx >= 0 && phase_idx <= 2) {
-            for (int r = 0; r < 5; ++r) {
-                for (int c = 0; c < 5; ++c) {
-                    tensor_acc[0][28 + phase_idx][r][c] = 1.0f;
-                }
+        const int phase_plane = phase_idx == Board::PRE_MOVE_PHASE ? 35 : 28 + phase_idx;
+        for (int r = 0; r < 5; ++r) {
+            for (int c = 0; c < 5; ++c) {
+                tensor_acc[0][phase_plane][r][c] = 1.0f;
             }
         }
 

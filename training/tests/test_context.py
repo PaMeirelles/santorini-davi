@@ -64,15 +64,23 @@ class ContextTests(unittest.TestCase):
         with self.assertRaises(ValueError): context_records(rows[1:])
         with self.assertRaises(ValueError): context_records(rows[:1])
 
-    def test_original_planes_and_targets_are_bit_identical(self):
+    def test_prometheus_pre_move_has_its_own_plane_and_unchanged_targets(self):
         rows = rows_for(9, PrometheusMove(6, 7, 3, 2))
         new, value, policy = tensorize(rows, context_records(rows))
         old, old_value, old_policy = baseline.tensorize(rows, 'cpu')
-        self.assertEqual(tuple(new.shape), (3, 35, 5, 5))
-        torch.testing.assert_close(new[:, :31], old, rtol=0, atol=0)
+        self.assertEqual(tuple(new.shape), (3, 36, 5, 5))
+        expected = old.clone()
+        expected[0, 30].zero_()
+        torch.testing.assert_close(new[:, :31], expected, rtol=0, atol=0)
+        self.assertEqual(new[0, 35].sum(), 25)
+        self.assertEqual(new[1:, 35].sum(), 0)
+        demeter = rows_for(4, DemeterMove(6, 7, 2, 3))
+        extra, _, _ = tensorize(demeter, context_records(demeter))
+        self.assertEqual(extra[2, 30].sum(), 25)
+        self.assertEqual(extra[:, 35].sum(), 0)
         torch.testing.assert_close(value, old_value, rtol=0, atol=0)
         torch.testing.assert_close(policy, old_policy, rtol=0, atol=0)
-        self.assertEqual(new[0, 31:].sum(), 0)
+        self.assertEqual(new[0, 31:35].sum(), 0)
         self.assertEqual(new[1, 34].sum(), 25)
 
     def test_all_eight_symmetries_transform_context_with_board(self):
@@ -109,13 +117,13 @@ for (int s=-1;s<25;++s) for(int flag=0;flag<2;++flag) {
     def test_new_network_forward_backward_and_torchscript_reload(self):
         torch.set_num_threads(2)
         model = load_model()
-        self.assertEqual(sum(p.numel() for p in model.parameters()), 4608646)
-        inputs = torch.zeros(2, 35, 5, 5)
-        inputs[:, 31, 1, 2] = 1
+        self.assertEqual(sum(p.numel() for p in model.parameters()), 4609222)
+        inputs = torch.zeros(2, 36, 5, 5)
+        inputs[:, 35] = 1
         policy, value = model(inputs)
         loss = torch.nn.functional.cross_entropy(policy, torch.tensor([1, 2])) + torch.nn.functional.binary_cross_entropy_with_logits(value, torch.ones(2, 1))
         loss.backward()
-        self.assertGreater(model.shared_conv[0].weight.grad[:, 31].abs().sum().item(), 0)
+        self.assertGreater(model.shared_conv[0].weight.grad[:, 35].abs().sum().item(), 0)
         model.eval()
         with tempfile.TemporaryDirectory() as directory, torch.inference_mode():
             path = str(Path(directory) / 'test.pt')
@@ -126,13 +134,23 @@ for (int s=-1;s<25;++s) for(int flag=0;flag<2;++flag) {
 
     def test_runtime_board_trackers_match_record_context(self):
         runtime = ENGINE_SRC
-        source = '''#include <iostream>
+        source = '''#include <algorithm>
+#include <cassert>
+#include <iostream>
 #include "board.h"
 int main(int argc,char** argv) { Santorini::Board b(argv[1]);
 for(int i=2;i<argc;++i) {
+ const auto actions = b.generate_legal_actions();
+ int next = std::stoi(argv[i]);
+ if (next < 0) {
+    assert(std::find(actions.begin(), actions.end(), -next) == actions.end());
+    continue;
+ }
+ assert(std::find(actions.begin(), actions.end(), next) != actions.end());
  std::cout << b.get_active_worker() << ' ' << b.get_movement_origin() << ' '
- << b.get_previous_build() << ' ' << b.get_prometheus_prebuilt() << '\\n';
- b.make_action(std::stoi(argv[i]));
+ << b.get_previous_build() << ' ' << b.get_prometheus_prebuilt() << ' '
+ << b.get_current_phase() << '\\n';
+ b.make_action(next);
 } }'''
         with tempfile.TemporaryDirectory() as directory:
             src, exe = Path(directory) / 'runtime.cpp', Path(directory) / 'runtime.exe'
@@ -140,11 +158,35 @@ for(int i=2;i<argc;++i) {
             subprocess.run(['g++', '-std=c++17', '-O2', '-static', '-I', str(runtime),
                             str(src), str(runtime / 'board.cpp'), '-o', str(exe)], check=True, capture_output=True)
             for god, move in [(0, ApolloMove(6, 7, 2)), (4, DemeterMove(6, 7, 2, 3)),
-                              (5, HephaestusMove(6, 7, 2, 2)), (3, AtlasMove(6, 7, 2, True))]:
-                rows = rows_for(god, move)
-                output = subprocess.check_output([str(exe), position(god), *map(str, rows['policy'])], text=True)
-                actual = [tuple(map(int, line.split())) for line in output.splitlines()]
-                self.assertEqual(actual, [tuple(row) for row in context_records(rows)])
+                              (5, HephaestusMove(6, 7, 2, 2)), (3, AtlasMove(6, 7, 2, True)),
+                              (9, PrometheusMove(6, 7, 3, 2)), (9, PrometheusMove(6, 7, 3, None))]:
+                for side in (0, 1):
+                    if side == 1:
+                        if god != 9:
+                            continue
+                        move = PrometheusMove(8, 7, 3, 2 if move.optional_build is not None else None)
+                    rows = rows_for(god, move, side=side)
+                    actions = list(map(str, rows['policy']))
+                    if god == 9 and move.optional_build is not None and side == 0:
+                        # The other worker cannot take a build assigned to the moved worker,
+                        # and the adjacent square just built on now requires a climb.
+                        actions[1:1] = [str(-(18 * 25 + 17)), str(-(6 * 25 + 2))]
+                    output = subprocess.check_output([str(exe), position(god, side), *actions], text=True)
+                    expected_phases = [3 if god == 9 and i == 0 else phase
+                                       for i, phase in enumerate(rows['phase'])]
+                    actual = [tuple(map(int, line.split())) for line in output.splitlines()]
+                    self.assertEqual(actual, [(*row, phase) for row, phase in zip(context_records(rows), expected_phases)])
+
+            # Enter Prometheus from a different god, then pass and make a legal climb.
+            cells = list(position())
+            cells[2 * 7] = '1'
+            mixed = ''.join(cells[:50]) + '0090'
+            canonical_key(mixed)
+            output = subprocess.check_output(
+                [str(exe), mixed, str(6 * 25 + 5), str(625 + 1), '675', str(8 * 25 + 7)],
+                text=True,
+            )
+            self.assertEqual([int(line.split()[-1]) for line in output.splitlines()], [0, 1, 3, 0])
 
 
 if __name__ == '__main__':
