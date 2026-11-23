@@ -1,0 +1,15 @@
+{
+  "version": "Davi 4.0.1 Sage",
+  "source_commit": "1c76ad088de0622a4915fa2c8ccd7f5093ff9346",
+  "executable": "Davi_4.0.1_Sage.exe",
+  "executable_sha256": "ef7200802229ef1fd36a94bb24616a8d9593e341d00947c47ec03e6f0cb79b3b",
+  "model_release": "Sage 4.0.0",
+  "torchscript_sha256": "b38ab9217b4a6e135ec18d06bb590f7a95fafb4aea6d770eb009bc3065a9be24",
+  "weights_sha256": "5865bc042b45cea1ca4d3c8940df27d1e7627a20249971c557baac0425116d5d",
+  "build_command": "engine\\build.cmd",
+  "validation": {
+    "tests_passed": 16,
+    "mediator_protocol_positions": 6,
+    "forced_hermes_stay_and_build": "b2c2"
+  }
+}
