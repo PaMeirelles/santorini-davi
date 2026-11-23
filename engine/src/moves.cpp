@@ -78,18 +78,16 @@ namespace Santorini::Moves {
             }
 
             case Constants::God::HERMES: {
-                auto blocks = board.get_blocks();
-                if (!adj_ok(from_sq, to_sq) || blocks[to_sq] - blocks[from_sq] > 1) {
-                    std::vector<sq_i> path = find_hermes_path(from_sq, to_sq, board);
-                    for (const auto step: path) {
-                        text += square_to_text(step);
+                if (from_sq != to_sq) {
+                    if (adj_ok(from_sq, to_sq)) {
+                        text += square_to_text(to_sq);
+                    } else {
+                        for (sq_i step : find_hermes_path(from_sq, to_sq, board)) {
+                            text += square_to_text(step);
+                        }
                     }
-                    text += square_to_text(build_sq);
                 }
-                else {
-                    text += square_to_text(to_sq);
-                    text += square_to_text(build_sq);
-                }
+                text += square_to_text(build_sq);
                 break;
             }
 

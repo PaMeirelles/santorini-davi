@@ -5,10 +5,10 @@
 #include <sstream>
 #include <optional>
 #include <vector>
-#include <deque>
 #include <algorithm>
 
 #include "board.h"
+#include "moves.h"
 #include "search.h"
 
 namespace Santorini {
@@ -46,6 +46,10 @@ public:
         if (from_sq == -1 || to_sq == -1) return "none";
 
         Constants::God god = original_board.get_current_god();
+        if (god == Constants::God::HERMES) {
+            if (build1 == -1) return "none";
+            return Moves::Move(from_sq, to_sq, build1, god).to_text(original_board);
+        }
         std::string res = sq_to_text(from_sq);
 
         // Reconstruct missing path for Artemis
@@ -57,38 +61,6 @@ public:
                 }
             }
         }
-        // Reconstruct missing path for Hermes
-        else if (god == Constants::God::HERMES && !adj_ok(from_sq, to_sq) && from_sq != to_sq) {
-            std::vector<int> parent(25, -1);
-            std::deque<int> q;
-            q.push_back(from_sq);
-            int h = original_board.get_blocks()[from_sq];
-            bool found = false;
-
-            while(!q.empty()) {
-                int curr = q.front(); q.pop_front();
-                if (curr == to_sq) { found = true; break; }
-                for(int nxt : Constants::NEIGHBOURS[curr]) {
-                    if (parent[nxt] == -1 && original_board.is_free(nxt) && original_board.get_blocks()[nxt] == h) {
-                        parent[nxt] = curr;
-                        q.push_back(nxt);
-                    }
-                }
-            }
-            if (found) {
-                std::vector<int> path;
-                int curr = parent[to_sq];
-                while(curr != from_sq) {
-                    path.push_back(curr);
-                    curr = parent[curr];
-                }
-                std::reverse(path.begin(), path.end());
-                for (int p : path) {
-                    res += sq_to_text(p);
-                }
-            }
-        }
-
         res += sq_to_text(to_sq);
         if (build1 != -1) {
             res += sq_to_text(build1);
