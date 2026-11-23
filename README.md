@@ -41,6 +41,17 @@ search: every turn-start decision below the root was chosen for the wrong side, 
 deeper search increasingly assumed the opponent would cooperate. See
 [docs/provenance/joker-3.1.0-2026-11-21.md](docs/provenance/joker-3.1.0-2026-11-21.md).
 
+## Sage 4.0.1
+
+The runtime masks now use post-move occupancy for builds. Apollo can build
+on a vacated origin after an ordinary step, and swaps require a free build
+square. Minotaur can build beyond the destination after an ordinary step,
+while a pushed worker still blocks that square. Hermes can stay and build
+when it has a free adjacent square. Ordinary steps and same-level walks
+remain available.
+
+This patch uses the Sage 4.0.0 model and the same 677 policy actions.
+
 ## Sage 4.0.0
 
 Sage gives Prometheus a pre-move decision at the start of each of its turns.
@@ -71,7 +82,7 @@ engine\build.cmd
 Training uses `data/sage-run` by default (`DAVI_SAGE_RUN` overrides it).
 The trainer writes checkpoints and an exported best-validation model under
 `artifacts/sage-4.0.0` in the run directory. Create `STOP` there to stop
-training. The build produces `engine/build/Davi_4.0.0_Sage.exe`.
+training. The current build produces `engine/build/Davi_4.0.1_Sage.exe`.
 The build copies the released model by default. Set `DAVI_SAGE_MODEL` to another Sage TorchScript export to
 copy it beside the executable.
 

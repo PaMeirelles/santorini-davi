@@ -249,7 +249,8 @@ std::vector<int> Board::generate_legal_actions() const {
                     if (_blocks[to_sq] - _blocks[from_sq] > 1) continue;
                     if (_blocks[to_sq] == 4) continue;
                     auto occupant = _which_worker_is_here(to_sq);
-                    if (occupant && _is_ally_worker(*occupant)) continue;
+                    // A swap leaves the origin occupied, so it needs another build square.
+                    if (occupant && (_is_ally_worker(*occupant) || !_has_free_build_neighbor(to_sq))) continue;
                     actions.push_back(MOVE_OFFSET + from_sq * 25 + to_sq);
                 }
                 else if (god == Constants::God::MINOTAUR) {
@@ -289,6 +290,9 @@ std::vector<int> Board::generate_legal_actions() const {
 
             // Extended Reachability for Hermes
             if (god == Constants::God::HERMES) {
+                if (_has_free_build_neighbor(from_sq)) {
+                    actions.push_back(MOVE_OFFSET + from_sq * 25 + from_sq);
+                }
                 std::array<bool, 25> visited{};
                 std::deque<sq_i> q;
                 q.push_back(from_sq);
@@ -313,20 +317,9 @@ std::vector<int> Board::generate_legal_actions() const {
 
     } else if (_current_phase == 1) {
         // --- PHASE 1: FIRST BUILD ---
-        sq_i from_sq = _active_worker;
-        for (sq_i build_sq : Constants::NEIGHBOURS[from_sq]) {
-            if (_build_ok(_start_sq_of_turn, from_sq, build_sq)) {
-                if (god == Constants::God::APOLLO && _start_sq_of_turn == build_sq) {
-                    continue;
-                }
-                if (god == Constants::God::MINOTAUR) {
-                    auto push_sq = _calculate_push_square(_start_sq_of_turn, from_sq);
-                    if (build_sq == push_sq) {
-                        continue;
-                    }
-                }
-                actions.push_back(BUILD_1_OFFSET + build_sq);
-            }
+        // Movement has already updated occupancy, including the swapped or pushed worker.
+        for (sq_i build_sq : Constants::NEIGHBOURS[_active_worker]) {
+            if (is_free(build_sq)) actions.push_back(BUILD_1_OFFSET + build_sq);
         }
 
     } else if (_current_phase == 2) {
@@ -467,6 +460,13 @@ std::optional<sq_i> Board::_calculate_push_square(sq_i from_sq, sq_i to_sq) cons
         return static_cast<sq_i>(push_r * 5 + push_c);
     }
     return std::nullopt;
+}
+
+bool Board::_has_free_build_neighbor(sq_i square) const {
+    for (sq_i neighbor : Constants::NEIGHBOURS[square]) {
+        if (is_free(neighbor)) return true;
+    }
+    return false;
 }
 
 bool Board::_height_ok(sq_i from, sq_i to) const {
