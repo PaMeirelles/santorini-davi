@@ -41,7 +41,7 @@ search: every turn-start decision below the root was chosen for the wrong side, 
 deeper search increasingly assumed the opponent would cooperate. See
 [docs/provenance/joker-3.1.0-2026-11-21.md](docs/provenance/joker-3.1.0-2026-11-21.md).
 
-## Sage 3.2.0 candidate
+## Sage 4.0.0 candidate
 
 Sage gives Prometheus a pre-move decision at the start of each of its turns.
 The search can pass or build beside an eligible worker. If it builds, the
@@ -56,27 +56,27 @@ new plane during encoding and reuses the 677 policy actions, the exact frozen
 ### Build and train
 
 Requires MSVC 2022 x64 and a CUDA LibTorch (default
-\`santorini2025/extern/libtorch\`, override with \`LIBTORCH\`). The Windows link
-forces the \`warp_size\` symbol to retain the CUDA backend.
+`santorini2025/extern/libtorch`, override with `LIBTORCH`). The Windows link
+forces the `warp_size` symbol to retain the CUDA backend.
 
-\`\`\`powershell
+```powershell
 $env:DAVI_CORPUS = 'path\to\frozen\raven-2.3.9-corpus'
 python -B -m unittest discover -s training/tests -v
 python training/prepare_context.py
 python training/train_joker.py --smoke
 powershell -File training/launch.ps1
 engine\build.cmd
-\`\`\`
+```
 
-Training uses \`data/sage-run\` by default (\`DAVI_SAGE_RUN\` overrides it).
+Training uses `data/sage-run` by default (`DAVI_SAGE_RUN` overrides it).
 The trainer writes checkpoints and an exported best-validation model under
-\`artifacts/sage-3.2.0\` in the run directory. Create \`STOP\` there to stop
-training. The build produces \`engine/build/Davi_3.2.0_Sage.exe\`.
-Set \`DAVI_SAGE_MODEL\` to the exported Sage TorchScript path when building to
+`artifacts/sage-4.0.0` in the run directory. Create `STOP` there to stop
+training. The build produces `engine/build/Davi_4.0.0_Sage.exe`.
+Set `DAVI_SAGE_MODEL` to the exported Sage TorchScript path when building to
 copy it beside the executable.
 
 The archived Joker and Raven checkpoints can still be compared using
-\`training/compare_holdout.py\` with 35 or 31 input planes. Use 36 for Sage.
+`training/compare_holdout.py` with 35 or 31 input planes. Use 36 for Sage.
 
 ### Verified when this repo was assembled (Nov 21 2026)
 

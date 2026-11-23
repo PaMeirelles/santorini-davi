@@ -108,7 +108,7 @@ def train(path, manifest, smoke=False):
                 torch.testing.assert_close(expected, actual)
         event("smoke_complete", checkpoint=True, torchscript_reload=True)
         return
-    artifact = HERE / "artifacts/sage-3.2.0"
+    artifact = HERE / "artifacts/sage-4.0.0"
     artifact.mkdir(parents=True, exist_ok=True)
     model.load_state_dict(torch.load(checkpoint_dir / "best-weights.pth", map_location=device, weights_only=True))
     model = model.cpu().eval()
@@ -120,7 +120,7 @@ def train(path, manifest, smoke=False):
         for expected, actual in zip(model(example), restored(example)):
             torch.testing.assert_close(expected, actual)
     shutil.copy2(checkpoint_dir / "best-weights.pth", artifact / "santorini_zero_weights.pth")
-    save_json("artifacts/sage-3.2.0/manifest.json", {
+    save_json("artifacts/sage-4.0.0/manifest.json", {
         "at": now(), "status": "trained weights only; no compatible executable packaged",
         "input_planes": INPUT_PLANES, "architecture_sha256": sha(SOURCE / "network.py"),
         "selection": "Lowest combined validation loss across 15 epochs",
