@@ -15,8 +15,7 @@ namespace Santorini {
 Board::Board(const std::string &position) {
     _parse_position(position);
 
-    // Check if the starting player is Prometheus to set the correct initial phase
-    _current_phase = 0;
+    _current_phase = get_current_god() == Constants::God::PROMETHEUS ? PRE_MOVE_PHASE : 0;
     _hash = _calculate_full_hash();
 }
 
@@ -111,7 +110,14 @@ void Board::make_action(int action_idx) {
     int current_player_idx = (_turn == 1) ? 0 : 1;
     Constants::God god = _gods[current_player_idx];
 
-    if (_current_phase == 0) {
+    if (_current_phase == PRE_MOVE_PHASE) {
+        if (action_idx != PASS_ACTION) {
+            _last_build_sq = action_idx - BUILD_2_OFFSET;
+            _inc_block(_last_build_sq);
+            _prometheus_built_early = true;
+        }
+        _current_phase = 0;
+    } else if (_current_phase == 0) {
         // --- PHASE 0: MOVEMENT ---
         int move_val = action_idx - MOVE_OFFSET;
         sq_i to_sq = move_val % 25;
@@ -157,25 +163,15 @@ void Board::make_action(int action_idx) {
 
     } else if (_current_phase == 2) {
         // --- PHASE 2: SECOND BUILD / DOME / PASS ---
-        if (god == Constants::God::PROMETHEUS) {
-            if (action_idx != PASS_ACTION) {
+        if (action_idx != PASS_ACTION) {
+            if (god == Constants::God::ATLAS && action_idx == DOME_ACTION) {
+                _restore_block_height(_last_build_sq, 4);
+            } else {
                 sq_i build_sq = action_idx - BUILD_2_OFFSET;
                 _inc_block(build_sq);
-                _prometheus_built_early = true;
-                _last_build_sq = build_sq;
             }
-            _current_phase = 0; // Transition to standard Move phase
-        } else {
-            if (action_idx != PASS_ACTION) {
-                if (god == Constants::God::ATLAS && action_idx == DOME_ACTION) {
-                    _restore_block_height(_last_build_sq, 4);
-                } else {
-                    sq_i build_sq = action_idx - BUILD_2_OFFSET;
-                    _inc_block(build_sq);
-                }
-            }
-            _end_turn();
         }
+        _end_turn();
     }
 
     // Rather than tracking complex XORs across intermediate sub-states,
@@ -194,7 +190,6 @@ void Board::_end_turn() {
     }
 
     _turn *= -1;
-    int next_player_idx = (_turn == 1) ? 0 : 1;
 
     // Reset Trackers
     _active_worker = -1;
@@ -203,11 +198,39 @@ void Board::_end_turn() {
     _prometheus_built_early = false;
     _last_move_height_diff = 0;
 
-    _current_phase = 0;
+    _current_phase = get_current_god() == Constants::God::PROMETHEUS ? PRE_MOVE_PHASE : 0;
+}
 
+std::vector<int> Board::_prometheus_pre_move_actions() const {
+    const int start_idx = _turn == 1 ? 0 : 2;
+    std::array<bool, 25> legal_builds{};
+    bool can_pass = false;
+    for (int i = start_idx; i < start_idx + 2; ++i) {
+        const sq_i from = _workers[i];
+        for (const sq_i to : Constants::NEIGHBOURS[from]) {
+            if (!move_checks(from, to) || _blocked_by_athena(from, to)) continue;
+            can_pass = true;
+            if (_blocks[to] > _blocks[from]) continue;
+            for (const sq_i build : Constants::NEIGHBOURS[from]) {
+                if (!_build_ok(from, from, build)) continue;
+                const int destination_height = _blocks[to] + (build == to);
+                if (destination_height < 4 && destination_height <= _blocks[from]) {
+                    legal_builds[build] = true;
+                }
+            }
+        }
+    }
+    // Every allowed continuation can make its final build on the square it vacated.
+    if (!can_pass) return {};
+    std::vector<int> actions{PASS_ACTION};
+    for (int build = 0; build < 25; ++build) {
+        if (legal_builds[build]) actions.push_back(BUILD_2_OFFSET + build);
+    }
+    return actions;
 }
 
 std::vector<int> Board::generate_legal_actions() const {
+    if (_current_phase == PRE_MOVE_PHASE) return _prometheus_pre_move_actions();
     std::vector<int> actions;
     int current_player_idx = (_turn == 1) ? 0 : 1;
     Constants::God god = _gods[current_player_idx];
@@ -244,7 +267,8 @@ std::vector<int> Board::generate_legal_actions() const {
                 else {
                     // Standard rules for everyone else (including Prometheus)
                     if (!move_checks(from_sq, to_sq)) continue;
-                    if (god == Constants::God::PROMETHEUS && _prometheus_built_early && _blocks[to_sq] > _blocks[from_sq]) continue;
+                    if (_prometheus_built_early &&
+                        (!adj_ok(from_sq, _last_build_sq) || _blocks[to_sq] > _blocks[from_sq])) continue;
 
                     actions.push_back(MOVE_OFFSET + from_sq * 25 + to_sq);
                 }
@@ -307,18 +331,7 @@ std::vector<int> Board::generate_legal_actions() const {
 
     } else if (_current_phase == 2) {
         // --- PHASE 2: SECOND BUILD / DOME / PASS ---
-        if (_start_sq_of_turn == -1) std::cout << "here" << std::endl;
-        if (god == Constants::God::PROMETHEUS) {
-            actions.push_back(PASS_ACTION);
-            for (sq_i build_sq : Constants::NEIGHBOURS[_start_sq_of_turn]) {
-                if (_build_ok(_start_sq_of_turn, _start_sq_of_turn, build_sq)) {
-                    actions.push_back(BUILD_2_OFFSET + build_sq);
-                }
-            }
-            std::sort(actions.begin(), actions.end());
-            actions.erase(std::unique(actions.begin(), actions.end()), actions.end());
-        }
-        else if (god == Constants::God::DEMETER) {
+        if (god == Constants::God::DEMETER) {
             actions.push_back(PASS_ACTION);
             for (sq_i build_sq : Constants::NEIGHBOURS[_active_worker]) {
                 if (build_sq != _last_build_sq && _build_ok(_start_sq_of_turn, _active_worker, build_sq)) {
@@ -378,7 +391,9 @@ uint64_t Board::_calculate_full_hash() const {
     // Sub-turn specific hashing to prevent transposition table collisions
     h ^= (static_cast<uint64_t>(_current_phase) * 0x123456789ABCDEFULL);
     if (_active_worker != -1) h ^= (static_cast<uint64_t>(_active_worker) * 0xFEDCBA987654321ULL);
-    if (_prometheus_built_early) h ^= 0x9999999999999999ULL;
+    if (_prometheus_built_early) {
+        h ^= static_cast<uint64_t>(_last_build_sq + 1) * 0x9E3779B97F4A7C15ULL;
+    }
 
     return h;
 }

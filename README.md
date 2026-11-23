@@ -41,47 +41,42 @@ search: every turn-start decision below the root was chosen for the wrong side, 
 deeper search increasingly assumed the opponent would cooperate. See
 [docs/provenance/joker-3.1.0-2026-11-21.md](docs/provenance/joker-3.1.0-2026-11-21.md).
 
-## Build the engine
+## Sage 3.2.0 candidate
 
-Requires MSVC 2022 x64 and a CUDA LibTorch (default: `santorini2025/extern/libtorch`;
-override with `LIBTORCH`).
+Sage gives Prometheus a pre-move decision at the start of each of its turns.
+The search can pass or build beside an eligible worker. If it builds, the
+subsequent move must come from a worker adjacent to that build and cannot climb.
+The wire format still appends the pre-build square as the fourth square.
 
-```powershell
+The model adds a 36th input plane for pre-move. The Raven 2.3.9 samples already
+contain the Prometheus pre-build and pass labels. Sage maps those rows to the
+new plane during encoding and reuses the 677 policy actions, the exact frozen
+150,282 games, and their existing train and validation splits.
+
+### Build and train
+
+Requires MSVC 2022 x64 and a CUDA LibTorch (default
+\`santorini2025/extern/libtorch\`, override with \`LIBTORCH\`). The Windows link
+forces the \`warp_size\` symbol to retain the CUDA backend.
+
+\`\`\`powershell
+$env:DAVI_CORPUS = 'path\to\frozen\raven-2.3.9-corpus'
+python -B -m unittest discover -s training/tests -v
+python training/prepare_context.py
+python training/train_joker.py --smoke
+powershell -File training/launch.ps1
 engine\build.cmd
-```
+\`\`\`
 
-Produces `engine\build\Davi_3.1.0_Joker.exe` with `santorini_evaluator.pt` beside it.
-CMake works too (`-DLIBTORCH_DIR=...`). The forced `warp_size` link symbol is required
-on Windows or the CUDA backend is dropped.
+Training uses \`data/sage-run\` by default (\`DAVI_SAGE_RUN\` overrides it).
+The trainer writes checkpoints and an exported best-validation model under
+\`artifacts/sage-3.2.0\` in the run directory. Create \`STOP\` there to stop
+training. The build produces \`engine/build/Davi_3.2.0_Sage.exe\`.
+Set \`DAVI_SAGE_MODEL\` to the exported Sage TorchScript path when building to
+copy it beside the executable.
 
-## Play
-
-```powershell
-python play\install.py
-```
-
-Copies the exe + weights to `santoriniMediator\engines\Davi\Joker` (refuses to
-overwrite). Matches, SPRT and ratings are run from the mediator.
-
-## Train
-
-Data never goes in git. Paths come from `training/paths.py` (env overrides):
-`SANTORINI_MEDIATOR`, `DAVI_DATA` (default `./data`), `DAVI_CORPUS`, `DAVI_JOKER_RUN`.
-
-```powershell
-cd training
-python -m unittest discover -s tests -v        # rules, encodings, C++ parity
-python raven_pipeline.py --prepare-only        # snapshot DBs read-only -> corpus + D4 split
-python prepare_context.py                      # 4-plane context sidecar (context.bin)
-python train_joker.py --smoke                  # quick GPU check
-powershell -File launch.ps1                    # full background training; create STOP to stop
-python compare_holdout.py --model "Joker 3.0.0=..\weights\joker-3.0.0\santorini_zero_weights.pth:35"
-python export_release.py --epoch N --name joker-3.0.1
-```
-
-`prepare_context.py` checks the corpus against Joker 3.0.0's frozen hashes; set
-`DAVI_ALLOW_NEW_CORPUS=1` to train on a new corpus (that is then a new model).
-`raven_pipeline.py` without `--prepare-only` also trains the 31-plane Raven baseline.
+The archived Joker and Raven checkpoints can still be compared using
+\`training/compare_holdout.py\` with 35 or 31 input planes. Use 36 for Sage.
 
 ### Verified when this repo was assembled (Nov 21 2026)
 

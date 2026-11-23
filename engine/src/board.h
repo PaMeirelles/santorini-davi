@@ -23,6 +23,7 @@ public:
     static constexpr int PASS_ACTION = 675;
     static constexpr int DOME_ACTION = 676;
     static constexpr int TOTAL_ACTIONS = 677;
+    static constexpr int PRE_MOVE_PHASE = 3;
 
     // --- Public Interface ---
     explicit Board(const std::string& position);
@@ -66,7 +67,7 @@ private:
     uint64_t _hash = 0;
 
     // --- State Machine Trackers ---
-    int _current_phase = 0;     // 0: Move, 1: Build 1, 2: Build 2
+    int _current_phase = 0;     // 0: Move, 1: Build, 2: Extra build, 3: Pre-move
     int _active_worker = -1;
     int _last_build_sq = -1;
     int _start_sq_of_turn = -1;
@@ -96,6 +97,7 @@ private:
 
     // Ends the full turn, resetting phase to 0, toggling the turn, and applying Athena's logic
     void _end_turn();
+    std::vector<int> _prometheus_pre_move_actions() const;
 
 
     // --- Test Framework Friends ---

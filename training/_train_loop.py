@@ -108,7 +108,7 @@ def train(path, manifest, smoke=False):
                 torch.testing.assert_close(expected, actual)
         event("smoke_complete", checkpoint=True, torchscript_reload=True)
         return
-    artifact = HERE / "artifacts/context-35"
+    artifact = HERE / "artifacts/sage-3.2.0"
     artifact.mkdir(parents=True, exist_ok=True)
     model.load_state_dict(torch.load(checkpoint_dir / "best-weights.pth", map_location=device, weights_only=True))
     model = model.cpu().eval()
@@ -120,10 +120,10 @@ def train(path, manifest, smoke=False):
         for expected, actual in zip(model(example), restored(example)):
             torch.testing.assert_close(expected, actual)
     shutil.copy2(checkpoint_dir / "best-weights.pth", artifact / "santorini_zero_weights.pth")
-    save_json("artifacts/context-35/manifest.json", {
+    save_json("artifacts/sage-3.2.0/manifest.json", {
         "at": now(), "status": "trained weights only; no compatible executable packaged",
-        "input_planes": 35, "architecture_sha256": sha(SOURCE / "network.py"),
+        "input_planes": INPUT_PLANES, "architecture_sha256": sha(SOURCE / "network.py"),
         "selection": "Lowest combined validation loss across 15 epochs",
         "files": {p.name: sha(p) for p in artifact.iterdir() if p.is_file()},
-        "runtime": "Requires a separately built 35-plane runtime; old Raven/Cypher EXE incompatible"})
+        "runtime": "Requires the 36-plane Sage runtime"})
     event("complete", artifact=str(artifact), best_validation_loss=best)

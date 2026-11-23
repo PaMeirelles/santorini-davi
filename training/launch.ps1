@@ -8,4 +8,4 @@ $taskPython = (Get-Command python -ErrorAction Stop).Source
 $taskScript = Join-Path $taskDirectory 'train_joker.py'
 $taskProcess = Start-Process -FilePath $taskPython -ArgumentList @('-u', ('"' + $taskScript + '"')) -WorkingDirectory $runDirectory -WindowStyle Hidden -RedirectStandardOutput (Join-Path $runDirectory 'stdout.log') -RedirectStandardError (Join-Path $runDirectory 'stderr.log') -PassThru
 @{ pid = $taskProcess.Id; python = $taskPython; started = (Get-Date).ToString('o') } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $runDirectory 'launcher.json')
-Write-Output ('Started context-35 Raven-corpus training, PID ' + $taskProcess.Id)
+Write-Output ('Started Sage training on the frozen Raven 2.3.9 corpus, PID ' + $taskProcess.Id)

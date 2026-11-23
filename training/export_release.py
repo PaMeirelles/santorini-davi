@@ -49,7 +49,7 @@ def main():
     manifest = {'name': args.name, 'selected_epoch': args.epoch,
                 'weights_sha256': sha(weights), 'training_run': str(run),
                 'training_manifest_sha256': sha(run / 'run-manifest.json') if (run / 'run-manifest.json').exists() else None,
-                'input_planes': 35, 'parameters': sum(p.numel() for p in model.parameters()),
+                'input_planes': training.INPUT_PLANES, 'parameters': sum(p.numel() for p in model.parameters()),
                 'architecture_sha256': sha(training.SOURCE / 'network.py'),
                 'torchscript_sha256': sha(artifact / 'santorini_evaluator.pt'),
                 'torchscript_reload_output_check': 'passed on 32 held-out sample rows',
