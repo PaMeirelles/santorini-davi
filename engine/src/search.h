@@ -40,11 +40,13 @@ struct MCTSNode {
         return total_value / visits;
     }
 
-    double get_puct_score(int parent_ptm, double c_puct = 1.4) const {
+    // A child's player_to_move is the player who chose the action leading to it (the
+    // side to move at the parent), and backpropagation stores total_value from that
+    // player's perspective. q is therefore already from the selector's point of view.
+    // Joker 3.0.0 negated q when the chooser differed from the parent's own chooser,
+    // which inverted every turn-start decision below the root (fixed in 3.1.0).
+    double get_puct_score(int /*parent_ptm*/, double c_puct = 1.4) const {
         double q = get_q();
-        if (player_to_move != parent_ptm) {
-            q = -q;
-        }
         int parent_visits = parent ? parent->visits : 1;
         double u = c_puct * prior_prob * std::sqrt(parent_visits) / (1.0 + visits);
         return q + u;

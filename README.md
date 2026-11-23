@@ -34,6 +34,13 @@ docs/        provenance: original ChatGPT experiment READMEs, manifests, scripts
 Known limitation inherited from Raven's source: the Prometheus pre-build phase is
 unreachable in the engine's state machine.
 
+## Joker 3.1.0 (search fix)
+
+Same network and inputs as 3.0.0. Fixes a PUCT sign error inherited from Raven's
+search: every turn-start decision below the root was chosen for the wrong side, so
+deeper search increasingly assumed the opponent would cooperate. See
+[docs/provenance/joker-3.1.0-2026-11-21.md](docs/provenance/joker-3.1.0-2026-11-21.md).
+
 ## Build the engine
 
 Requires MSVC 2022 x64 and a CUDA LibTorch (default: `santorini2025/extern/libtorch`;
@@ -43,7 +50,7 @@ override with `LIBTORCH`).
 engine\build.cmd
 ```
 
-Produces `engine\build\Davi_3.0.0_Joker.exe` with `santorini_evaluator.pt` beside it.
+Produces `engine\build\Davi_3.1.0_Joker.exe` with `santorini_evaluator.pt` beside it.
 CMake works too (`-DLIBTORCH_DIR=...`). The forced `warp_size` link symbol is required
 on Windows or the CUDA backend is dropped.
 
