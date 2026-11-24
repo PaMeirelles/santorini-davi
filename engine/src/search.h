@@ -16,7 +16,7 @@ namespace Santorini {
 
 using sq_i = int8_t;
 constexpr int MATE = 10000;
-constexpr int MCTS_BATCH_SIZE = 32;
+constexpr int MCTS_BATCH_SIZE = 16;
 
 struct SearchResult {
     std::vector<int> best_action_sequence;
