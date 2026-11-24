@@ -1,3 +1,4 @@
+#include <fstream>
 #include <iostream>
 #include <string>
 #include <sstream>
@@ -11,7 +12,15 @@ int main() {
     std::ios_base::sync_with_stdio(false);
     std::cin.tie(NULL);
 
-    Santorini::SantoriniEngine engine;
+    const auto config_path = Santorini::get_executable_dir() / "route_batch.bin";
+    std::ifstream config(config_path);
+    int batch_size = 0;
+    if (!(config >> batch_size) || batch_size < 1 || !(config >> std::ws).eof()) {
+        std::cerr << "Expected one positive batch size in " << config_path << '\n';
+        return 1;
+    }
+
+    Santorini::SantoriniEngine engine(static_cast<size_t>(batch_size));
     engine.run();
 
     // auto positions =

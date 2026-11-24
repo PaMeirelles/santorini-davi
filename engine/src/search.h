@@ -16,7 +16,7 @@ namespace Santorini {
 
 using sq_i = int8_t;
 constexpr int MATE = 10000;
-constexpr int MCTS_BATCH_SIZE = 16;
+constexpr int DEFAULT_MCTS_BATCH_SIZE = 16;
 
 struct SearchResult {
     std::vector<int> best_action_sequence;
@@ -104,7 +104,8 @@ inline void expand(PendingLeaf& leaf, const NNOutput& output) {
 inline SearchResult get_best_move(
     Board& board,
     int remaining_time_ms,
-    std::optional<int> max_iterations_opt = std::nullopt)
+    std::optional<int> max_iterations_opt = std::nullopt,
+    size_t batch_size = DEFAULT_MCTS_BATCH_SIZE)
 {
     using Clock = std::chrono::steady_clock;
     const auto end_time = Clock::now() + std::chrono::milliseconds(remaining_time_ms / 10);
@@ -112,15 +113,15 @@ inline SearchResult get_best_move(
     MCTSNode root(-1, nullptr, board.get_turn(), 1.0);
     long nodes_searched = 0;
     std::vector<detail::PendingLeaf> pending;
-    pending.reserve(MCTS_BATCH_SIZE);
+    pending.reserve(batch_size);
     std::vector<const Board*> batch_boards;
-    batch_boards.reserve(MCTS_BATCH_SIZE);
+    batch_boards.reserve(batch_size);
 
     while (Clock::now() < end_time && (!max_iterations_opt || nodes_searched < *max_iterations_opt)) {
         pending.clear();
         // A subtree with every leaf queued is skipped until the batch returns.
-        // Flush early when the tree, clock, or iteration cap cannot supply 32 leaves.
-        while (pending.size() < MCTS_BATCH_SIZE && !root.is_batch_blocked() &&
+        // Flush early when the tree, clock, or iteration cap cannot fill the batch.
+        while (pending.size() < batch_size && !root.is_batch_blocked() &&
                (!max_iterations_opt || nodes_searched + static_cast<long>(pending.size()) < *max_iterations_opt) &&
                Clock::now() < end_time) {
             MCTSNode* node = &root;
