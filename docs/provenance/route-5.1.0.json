@@ -1,0 +1,31 @@
+{
+  "version": "Davi 5.1.0 Route",
+  "status": "release",
+  "source_commit": "d847a53b04e573b1b3f8a59e3837a5da7457ff72",
+  "base_version": "Davi 4.0.1 Sage",
+  "tuning_source_commit": "9283b944396ee8657e1ba1a6073541ef146e372a",
+  "executable": "Davi_5.1.0_Route.exe",
+  "executable_sha256": "6b9ec433a45b32e43b384b86a909faa6974ee0dfcbea75495698a7c9e6524897",
+  "model_release": "Sage 4.0.0",
+  "torchscript_sha256": "b38ab9217b4a6e135ec18d06bb590f7a95fafb4aea6d770eb009bc3065a9be24",
+  "build_command": "engine\\build.cmd",
+  "mcts_batch_size": 32,
+  "validation": {
+    "protocol_smoke_matchups": [
+      "Apollo–Apollo",
+      "Artemis–Artemis",
+      "Hermes–Hermes",
+      "Prometheus–Prometheus"
+    ],
+    "selected_cap_32_results_at_60_seconds": {
+      "against_cap_24": [
+        223,
+        177
+      ],
+      "against_cap_48": [
+        198,
+        202
+      ]
+    }
+  }
+}
