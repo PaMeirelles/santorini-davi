@@ -4,6 +4,7 @@
 #include <array>
 #include <iostream>
 #include <filesystem>
+#include <algorithm>
 #include <torch/script.h>
 #include "board.h"
 #include "context_planes.h"
@@ -58,21 +59,23 @@ namespace Santorini {
 
     struct NNOutput {
         float value;
-        std::array<float, 677> policy_probs;
+        std::array<float, Board::TOTAL_ACTIONS> policy_probs;
     };
 
-    // Make sure it takes phase_idx
-    inline NNOutput evaluate_board_nn(const Board& b, int phase_idx) {
-        // STATIC tensor prevents thousands of memory allocations per second
-        static torch::Tensor cpu_tensor = torch::zeros({1, 36, 5, 5}, torch::kFloat32);
-        cpu_tensor.zero_(); // Clear previous iteration's data
-        auto tensor_acc = cpu_tensor.accessor<float, 4>();
+    constexpr int NN_INPUT_PLANES = 36;
+    constexpr int BOARD_PLANE_SIZE = 25;
+
+    // The destination is one zeroed row of the batch. Each board supplies its own context.
+    inline void encode_board(const Board& b, int phase_idx, float* dst) {
+        auto at = [dst](int plane, int r, int c) -> float& {
+            return dst[plane * BOARD_PLANE_SIZE + r * 5 + c];
+        };
 
         auto blocks = b.get_blocks();
         for (int i = 0; i < 25; ++i) {
             int h = blocks[i];
             if (h >= 1 && h <= 4) {
-                tensor_acc[0][h - 1][i / 5][i % 5] = 1.0f;
+                at(h - 1, i / 5, i % 5) = 1.0f;
             }
         }
 
@@ -95,59 +98,83 @@ namespace Santorini {
             opp_god_idx = static_cast<int>(gods[0]);
         }
 
-        for (int idx : my_workers) tensor_acc[0][4][idx / 5][idx % 5] = 1.0f;
-        for (int idx : opp_workers) tensor_acc[0][5][idx / 5][idx % 5] = 1.0f;
+        for (int idx : my_workers) at(4, idx / 5, idx % 5) = 1.0f;
+        for (int idx : opp_workers) at(5, idx / 5, idx % 5) = 1.0f;
 
         bool athena_active = b.get_prevent_up_next_turn();
         for (int r = 0; r < 5; ++r) {
             for (int c = 0; c < 5; ++c) {
-                tensor_acc[0][6][r][c] = is_player_1;
-                if (athena_active) tensor_acc[0][7][r][c] = 1.0f;
-                // NO MORE OUT OF BOUNDS WRITE HERE
+                at(6, r, c) = is_player_1;
+                if (athena_active) at(7, r, c) = 1.0f;
             }
         }
 
         for (int r = 0; r < 5; ++r) {
             for (int c = 0; c < 5; ++c) {
-                tensor_acc[0][8 + my_god_idx][r][c] = 1.0f;
-                tensor_acc[0][18 + opp_god_idx][r][c] = 1.0f;
+                at(8 + my_god_idx, r, c) = 1.0f;
+                at(18 + opp_god_idx, r, c) = 1.0f;
             }
         }
 
         const int phase_plane = phase_idx == Board::PRE_MOVE_PHASE ? 35 : 28 + phase_idx;
         for (int r = 0; r < 5; ++r) {
             for (int c = 0; c < 5; ++c) {
-                tensor_acc[0][phase_plane][r][c] = 1.0f;
+                at(phase_plane, r, c) = 1.0f;
             }
         }
 
-        encode_context_planes(cpu_tensor.data_ptr<float>() + 31 * 25,
+        encode_context_planes(dst + 31 * BOARD_PLANE_SIZE,
                               b.get_active_worker(), b.get_movement_origin(),
                               b.get_previous_build(), b.get_prometheus_prebuilt());
+    }
 
-        torch::Tensor state_tensor = cpu_tensor.to(torch::kCUDA);
-        auto& module = get_evaluator_model();
-        std::vector<torch::jit::IValue> inputs{state_tensor};
-
-        torch::NoGradGuard no_grad;
-        auto outputs = module.forward(inputs).toTuple();
-
-        torch::Tensor policy_logits = outputs->elements()[0].toTensor();
-        torch::Tensor value_logit   = outputs->elements()[1].toTensor();
-
-        float p = torch::sigmoid(value_logit).item<float>();
-        float v = (p * 2.0f) - 1.0f;
-
-        torch::Tensor policy_probs = torch::softmax(policy_logits, 1).cpu();
-        auto policy_acc = policy_probs.accessor<float, 2>();
-
-        NNOutput result;
-        result.value = v;
-        for (int i = 0; i < 677; ++i) {
-            result.policy_probs[i] = policy_acc[0][i];
+    inline torch::Tensor evaluator_input(size_t count) {
+        const auto n = static_cast<int64_t>(count);
+        static torch::Tensor cpu_buffer;
+        if (!cpu_buffer.defined() || cpu_buffer.size(0) < n) {
+            cpu_buffer = torch::empty({n, NN_INPUT_PLANES, 5, 5}, torch::kFloat32);
         }
+        auto batch = cpu_buffer.narrow(0, 0, n);
+        batch.zero_();
+        return batch;
+    }
 
-        return result;
+    inline std::vector<NNOutput> evaluate_nn_input(const torch::Tensor& cpu_batch) {
+        torch::NoGradGuard no_grad;
+        auto& module = get_evaluator_model();
+        auto outputs = module.forward({cpu_batch.to(torch::kCUDA)}).toTuple();
+
+        auto policy_logits = outputs->elements()[0].toTensor();
+        auto value_logit = outputs->elements()[1].toTensor();
+        // Copy policy and value to the host together, preserving the input row order.
+        auto packed = torch::cat({torch::softmax(policy_logits, 1),
+                                  torch::sigmoid(value_logit) * 2.0f - 1.0f}, 1).cpu();
+
+        std::vector<NNOutput> results(static_cast<size_t>(cpu_batch.size(0)));
+        auto rows = packed.accessor<float, 2>();
+        for (size_t i = 0; i < results.size(); ++i) {
+            std::copy_n(rows[i].data(), Board::TOTAL_ACTIONS, results[i].policy_probs.begin());
+            results[i].value = rows[i][Board::TOTAL_ACTIONS];
+        }
+        return results;
+    }
+
+    inline std::vector<NNOutput> evaluate_boards_nn(const std::vector<const Board*>& boards) {
+        if (boards.empty()) return {};
+
+        auto batch = evaluator_input(boards.size());
+        auto* base = batch.data_ptr<float>();
+        for (size_t i = 0; i < boards.size(); ++i) {
+            const Board& board = *boards[i];
+            encode_board(board, board.get_current_phase(), base + i * NN_INPUT_PLANES * BOARD_PLANE_SIZE);
+        }
+        return evaluate_nn_input(batch);
+    }
+
+    inline NNOutput evaluate_board_nn(const Board& board, int phase_idx) {
+        auto input = evaluator_input(1);
+        encode_board(board, phase_idx, input.data_ptr<float>());
+        return evaluate_nn_input(input).front();
     }
 
 } // namespace Santorini

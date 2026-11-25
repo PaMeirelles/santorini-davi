@@ -1,0 +1,27 @@
+{
+  "version": "Davi 5.0.1 Route",
+  "status": "candidate",
+  "branch": "route-5.0.1",
+  "source_commit": "7a41bfd7665759c0dc0c5d0c555fc19ff0a4c226",
+  "base_version": "Davi 5.0.0 Route",
+  "base_source_commit": "e22690f2dbb1af79c11ac70648fa2afbcd500207",
+  "base_executable_sha256": "7342634ad088083312022456e329e2cfc79ee41d92e1fab7b1502606a85f1429",
+  "executable": "Davi_5.0.1_Route.exe",
+  "executable_sha256": "51f373d002ec1ee6294ce035bd4db39d867d4cedd72f3f606950aef91a02f8ae",
+  "model_release": "Sage 4.0.0",
+  "torchscript_sha256": "b38ab9217b4a6e135ec18d06bb590f7a95fafb4aea6d770eb009bc3065a9be24",
+  "build_command": "engine\\build.cmd",
+  "mcts_batch_size": 16,
+  "validation": {
+    "legal_move_smoke_tests_per_engine": 10,
+    "simulations_per_search": 145
+  },
+  "match_plan": {
+    "opponent": "Davi_5.0.0_Route",
+    "position_set": "balanced100",
+    "symmetry_distinct_start_positions": 100,
+    "games": 200,
+    "clock_seconds_per_player": 60,
+    "workers": 2
+  }
+}

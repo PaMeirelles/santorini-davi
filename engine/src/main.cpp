@@ -11,7 +11,8 @@ int main() {
     std::ios_base::sync_with_stdio(false);
     std::cin.tie(NULL);
 
-    Santorini::SantoriniEngine engine;
+    constexpr size_t route_batch_size = 32;
+    Santorini::SantoriniEngine engine(route_batch_size);
     engine.run();
 
     // auto positions =

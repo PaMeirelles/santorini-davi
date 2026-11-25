@@ -14,8 +14,10 @@
 namespace Santorini {
 
 class SantoriniEngine {
+    size_t batch_size;
+
 public:
-    SantoriniEngine() = default;
+    explicit SantoriniEngine(size_t batch_size = DEFAULT_MCTS_BATCH_SIZE) : batch_size(batch_size) {}
 
     static std::string sq_to_text(int sq) {
         if (sq < 0 || sq > 24) return "";
@@ -140,7 +142,7 @@ public:
                     remaining_time_ms = (board->get_turn() == 1) ? gtime : btime;
                 }
 
-                SearchResult result = get_best_move(*board, remaining_time_ms, depth_opt);
+                SearchResult result = get_best_move(*board, remaining_time_ms, depth_opt, batch_size);
 
                 if (output_score) {
                     std::cout << "info score " << result.score << std::endl;

@@ -8,8 +8,8 @@ turn in progress.
 The C++ history up to Raven lives in the engine repo
 [`santoriniCpp2025`](https://github.com/PaMeirelles/santoriniCpp2025) (branches
 `Phoenix`, `flux`, `raven`, `joker`; tags `davi-2.3.8-raven`, `davi-3.0.0-joker`).
-This repo is the home for Joker and Sage: engine source, training pipeline,
-released weights and the scripts to install it for play.
+This repo contains the engine source, training pipeline, released weights and
+scripts to install Joker, Sage and Route for play.
 
 ```
 engine/      C++ engine source (36-plane runtime), CMakeLists.txt, build.cmd
@@ -40,6 +40,16 @@ Same network and inputs as 3.0.0. Fixes a PUCT sign error inherited from Raven's
 search: every turn-start decision below the root was chosen for the wrong side, so
 deeper search increasingly assumed the opponent would cooperate. See
 [docs/provenance/joker-3.1.0-2026-11-21.md](docs/provenance/joker-3.1.0-2026-11-21.md).
+
+## Route 5.1.0
+
+Route derives from Sage 4.0.1. It selects up to 32 MCTS leaves and evaluates
+them in one GPU forward pass. The root, a narrow tree, or the end of a search
+can produce smaller batches. Route uses the Sage 36-plane TorchScript model
+and its 677 policy actions.
+
+Run `engine/build.cmd` to build `engine/build/Davi_5.1.0_Route.exe` with
+Sage's released model beside it. The release fixes the batch cap at 32.
 
 ## Sage 4.0.1
 
@@ -82,7 +92,7 @@ engine\build.cmd
 Training uses `data/sage-run` by default (`DAVI_SAGE_RUN` overrides it).
 The trainer writes checkpoints and an exported best-validation model under
 `artifacts/sage-4.0.0` in the run directory. Create `STOP` there to stop
-training. The current build produces `engine/build/Davi_4.0.1_Sage.exe`.
+training. The Sage 4.0.1 branch builds `engine/build/Davi_4.0.1_Sage.exe`.
 The build copies the released model by default. Set `DAVI_SAGE_MODEL` to another Sage TorchScript export to
 copy it beside the executable.
 

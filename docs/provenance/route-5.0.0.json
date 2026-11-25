@@ -1,0 +1,39 @@
+{
+  "version": "Davi 5.0.0 Route",
+  "status": "candidate",
+  "branch": "route-5.0.0",
+  "source_commit": "e22690f2dbb1af79c11ac70648fa2afbcd500207",
+  "base_version": "Davi 4.0.1 Sage",
+  "base_commit": "61ea787e3ca2c352b0b9620d2b50fea0e5cc42b1",
+  "executable": "Davi_5.0.0_Route.exe",
+  "executable_sha256": "7342634ad088083312022456e329e2cfc79ee41d92e1fab7b1502606a85f1429",
+  "model_release": "Sage 4.0.0",
+  "torchscript_sha256": "b38ab9217b4a6e135ec18d06bb590f7a95fafb4aea6d770eb009bc3065a9be24",
+  "weights_sha256": "5865bc042b45cea1ca4d3c8940df27d1e7627a20249971c557baac0425116d5d",
+  "build_command": "engine\\build.cmd",
+  "mcts_batch_size": 32,
+  "validation": {
+    "unit_tests_passed": 16,
+    "balanced_start_symmetry_classes_with_legal_moves": 100,
+    "tactical_fixtures_passed": 4,
+    "evaluator_batch_sizes_checked": [
+      1,
+      5,
+      32
+    ],
+    "input_planes_match_sage_exactly": true,
+    "maximum_absolute_value_error_against_sage": 0.000140786,
+    "maximum_absolute_policy_probability_error_against_sage": 0.000404358,
+    "full_batches_observed_in_1217_simulation_search": 37,
+    "last_batch_size_in_1217_simulation_search": 19,
+    "timed_throughput": {
+      "gpu": "NVIDIA GeForce RTX 4060 Ti",
+      "warmed_up": true,
+      "search_budget_ms": 300,
+      "paired_start_symmetry_classes": 8,
+      "median_route_to_sage_simulation_ratio": 24.1,
+      "sage_executable_sha256": "ef7200802229ef1fd36a94bb24616a8d9593e341d00947c47ec03e6f0cb79b3b"
+    },
+    "head_to_head_strength_test": "pending"
+  }
+}
