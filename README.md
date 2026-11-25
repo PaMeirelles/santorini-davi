@@ -41,15 +41,15 @@ search: every turn-start decision below the root was chosen for the wrong side, 
 deeper search increasingly assumed the opponent would cooperate. See
 [docs/provenance/joker-3.1.0-2026-11-21.md](docs/provenance/joker-3.1.0-2026-11-21.md).
 
-## Route 5.0.0
+## Route 5.1.0
 
 Route derives from Sage 4.0.1. It selects up to 32 MCTS leaves and evaluates
 them in one GPU forward pass. The root, a narrow tree, or the end of a search
 can produce smaller batches. Route uses the Sage 36-plane TorchScript model
 and its 677 policy actions.
 
-Run `engine/build.cmd` on the Route branch to build
-`engine/build/Davi_5.0.0_Route.exe` with Sage's released model beside it.
+Run `engine/build.cmd` to build `engine/build/Davi_5.1.0_Route.exe` with
+Sage's released model beside it. The release fixes the batch cap at 32.
 
 ## Sage 4.0.1
 
