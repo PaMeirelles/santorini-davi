@@ -52,6 +52,7 @@ public:
     int get_previous_build() const { return _last_build_sq; }
     bool get_prometheus_prebuilt() const { return _prometheus_built_early; }
     bool move_checks(sq_i from, sq_i to) const;
+    std::optional<sq_i> artemis_midpoint(sq_i from, sq_i to) const;
 
 private:
 

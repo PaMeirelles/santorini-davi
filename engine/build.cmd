@@ -12,7 +12,7 @@ cl /nologo /std:c++20 /O2 /MD /EHsc /DNOMINMAX /DNDEBUG /permissive- /bigobj /W0
   src\main.cpp src\board.cpp src\moves.cpp /Fo:build\ /Fe:build\Davi_6.0.0_Glub.exe ^
   /link /INCLUDE:?warp_size@cuda@at@@YAHXZ /LIBPATH:"%LIBTORCH%\lib" torch.lib torch_cpu.lib c10.lib torch_cuda.lib c10_cuda.lib
 if errorlevel 1 exit /b 1
-if not defined DAVI_GLUB_MODEL set "DAVI_GLUB_MODEL=..\data\glub-run\artifacts\glub-6.0.0\santorini_evaluator.pt"
+if not defined DAVI_GLUB_MODEL set "DAVI_GLUB_MODEL=..\weights\glub-6.0.0\santorini_evaluator.pt"
 if exist "%DAVI_GLUB_MODEL%" (
     copy /y "%DAVI_GLUB_MODEL%" build\santorini_evaluator.pt >nul
     if errorlevel 1 exit /b 1

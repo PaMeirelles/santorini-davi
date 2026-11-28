@@ -19,7 +19,7 @@ if(MSVC)
 endif()
 
 # Copy LibTorch DLLs next to the executable. Glub uses a 36-plane network.
-set(DAVI_GLUB_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/../data/glub-run/artifacts/glub-6.0.0/santorini_evaluator.pt" CACHE FILEPATH "Glub TorchScript network")
+set(DAVI_GLUB_MODEL "${CMAKE_CURRENT_SOURCE_DIR}/../weights/glub-6.0.0/santorini_evaluator.pt" CACHE FILEPATH "Glub TorchScript network")
 file(GLOB TORCH_DLLS "${LIBTORCH_DIR}/lib/*.dll")
 add_custom_command(TARGET Davi_6.0.0_Glub POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${TORCH_DLLS} $<TARGET_FILE_DIR:Davi_6.0.0_Glub>)

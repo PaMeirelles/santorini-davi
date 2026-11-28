@@ -52,25 +52,8 @@ namespace Santorini::Moves {
 
         switch (god) {
             case Constants::God::ARTEMIS: {
-                // If not a simple adjacent move, find a plausible intermediate square
-                // that respects board state (occupancy and height).
-                auto blocks = board.get_blocks();
-                if (!adj_ok(from_sq, to_sq) || blocks[to_sq] - blocks[from_sq] > 1) {
-                    for (sq_i mid = 0; mid < 25; ++mid) {
-                        // Check geometry
-                        if (mid == from_sq || mid == to_sq || !adj_ok(from_sq, mid) || !adj_ok(to_sq, mid)) {
-                            continue;
-                        }
-                        // Check board state for a valid two-step path
-                        bool is_valid_path = board.is_free(mid) &&
-                                             (blocks[mid] - blocks[from_sq] <= 1) &&
-                                             (blocks[to_sq] - blocks[mid] <= 1);
-
-                        if (is_valid_path) {
-                            text += square_to_text(mid);
-                            break; // Found a valid mid-point
-                        }
-                    }
+                if (const auto mid = board.artemis_midpoint(from_sq, to_sq)) {
+                    text += square_to_text(*mid);
                 }
                 text += square_to_text(to_sq);
                 text += square_to_text(build_sq);

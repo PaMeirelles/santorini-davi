@@ -52,17 +52,10 @@ public:
             if (build1 == -1) return "none";
             return Moves::Move(from_sq, to_sq, build1, god).to_text(original_board);
         }
-        std::string res = sq_to_text(from_sq);
-
-        // Reconstruct missing path for Artemis
-        if (god == Constants::God::ARTEMIS && !original_board.move_checks(from_sq, to_sq)) {
-            for (int mid : Constants::NEIGHBOURS[from_sq]) {
-                if (original_board.move_checks(from_sq, mid) && original_board.move_checks(mid, to_sq) && original_board.is_free(mid)) {
-                    res += sq_to_text(mid);
-                    break;
-                }
-            }
+        if (god == Constants::God::ARTEMIS) {
+            return Moves::Move(from_sq, to_sq, build1 == -1 ? from_sq : build1, god).to_text(original_board);
         }
+        std::string res = sq_to_text(from_sq);
         res += sq_to_text(to_sq);
         if (build1 != -1) {
             res += sq_to_text(build1);

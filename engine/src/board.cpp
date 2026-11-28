@@ -127,6 +127,10 @@ void Board::make_action(int action_idx) {
         _start_sq_of_turn = from_sq;
         _active_worker = to_sq;
 
+        const auto midpoint = god == Constants::God::ARTEMIS
+            ? artemis_midpoint(from_sq, to_sq) : std::nullopt;
+        const bool artemis_climbed_to_three = midpoint &&
+            _blocks[*midpoint] == 2 && _blocks[to_sq] == 3;
         auto occupant = _which_worker_is_here(to_sq);
 
         if (god == Constants::God::APOLLO && occupant.has_value()) {
@@ -141,7 +145,7 @@ void Board::make_action(int action_idx) {
         }
 
         // Check Win Condition
-        if (_blocks[from_sq] < 3 && _blocks[to_sq] == 3) {
+        if ((_blocks[from_sq] < 3 && _blocks[to_sq] == 3) || artemis_climbed_to_three) {
             _won = true;
         } else if (god == Constants::God::PAN && _last_move_height_diff <= -2) {
             _won = true;
@@ -475,6 +479,22 @@ bool Board::_height_ok(sq_i from, sq_i to) const {
 
 bool Board::move_checks(sq_i from, sq_i to) const {
     return _height_ok(from, to) && adj_ok(from, to) && is_free(to);
+}
+
+std::optional<sq_i> Board::artemis_midpoint(sq_i from, sq_i to) const {
+    if (from == to) return std::nullopt;
+    const bool direct = move_checks(from, to) && !_blocked_by_athena(from, to);
+    const bool can_win_by_climbing_back = _blocks[from] == 3 && _blocks[to] == 3;
+    if (direct && !can_win_by_climbing_back) return std::nullopt;
+
+    std::optional<sq_i> fallback;
+    for (sq_i mid : Constants::NEIGHBOURS[from]) {
+        if (!move_checks(from, mid) || _blocked_by_athena(from, mid) ||
+            !move_checks(mid, to) || _blocked_by_athena(mid, to)) continue;
+        if (can_win_by_climbing_back && _blocks[mid] == 2) return mid;
+        if (!direct && !fallback) fallback = mid;
+    }
+    return fallback;
 }
 
 bool Board::_build_ok(sq_i old_sq, sq_i curr_sq, sq_i build) const {

@@ -27,6 +27,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--epoch', type=int, required=True)
     parser.add_argument('--name', required=True, help='release folder under weights/, e.g. joker-3.0.1')
+    parser.add_argument('--context-path', type=Path, help='Context file for a run that reuses a frozen dataset')
     args = parser.parse_args()
     artifact = REPO / 'weights' / args.name
     if artifact.exists():
@@ -39,7 +40,7 @@ def main():
     artifact.mkdir(parents=True)
     shutil.copy2(weights, artifact / 'santorini_zero_weights.pth')
     indices = np.load(training.DATASET / 'validation-indices.npy')[:32]
-    example, _, _ = training.tensorize(training.ContextRows()[indices], 'cpu')
+    example, _, _ = training.tensorize(training.ContextRows(args.context_path)[indices], 'cpu')
     with torch.inference_mode():
         traced = torch.jit.trace(model, example[:1])
         traced.save(str(artifact / 'santorini_evaluator.pt'))
