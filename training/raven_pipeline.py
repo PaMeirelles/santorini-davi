@@ -197,8 +197,12 @@ def games():
         for line in f:
             row = json.loads(line)
             try:
-                if row["position"] and row["text_moves"]:
-                    pos, moves = row["position"], row["text_moves"].split()
+                if row["text_moves"]:
+                    from database.postgres.postgres_interface import reconstruct_position_str
+
+                    pos = row["position"] or reconstruct_position_str(
+                        row["packed"], row["gray_god"], row["blue_god"])
+                    moves = row["text_moves"].split()
                 else:
                     pos, moves = decode_binary(row)
                 yield {"source": "postgres", "id": row["match_id"], "position": pos,
