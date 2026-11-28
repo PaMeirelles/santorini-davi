@@ -1,7 +1,9 @@
-def train(path, manifest, smoke=False):
+def train(path, manifest, smoke=False, *, data_split=None, artifact_name="sage-4.0.0"):
     import torch
     import torch.nn.functional as F
-    data, train_indices, val_indices = split_data(path, manifest, smoke)
+    data, train_indices, val_indices = (
+        split_data(path, manifest, smoke) if data_split is None else data_split
+    )
     torch.set_num_threads(4)
     torch.manual_seed(42)
     np.random.seed(42)
@@ -108,7 +110,7 @@ def train(path, manifest, smoke=False):
                 torch.testing.assert_close(expected, actual)
         event("smoke_complete", checkpoint=True, torchscript_reload=True)
         return
-    artifact = HERE / "artifacts/sage-4.0.0"
+    artifact = HERE / "artifacts" / artifact_name
     artifact.mkdir(parents=True, exist_ok=True)
     model.load_state_dict(torch.load(checkpoint_dir / "best-weights.pth", map_location=device, weights_only=True))
     model = model.cpu().eval()
@@ -120,7 +122,7 @@ def train(path, manifest, smoke=False):
         for expected, actual in zip(model(example), restored(example)):
             torch.testing.assert_close(expected, actual)
     shutil.copy2(checkpoint_dir / "best-weights.pth", artifact / "santorini_zero_weights.pth")
-    save_json("artifacts/sage-4.0.0/manifest.json", {
+    save_json(str(artifact.relative_to(HERE) / "manifest.json"), {
         "at": now(), "status": "trained weights only; no compatible executable packaged",
         "input_planes": INPUT_PLANES, "architecture_sha256": sha(SOURCE / "network.py"),
         "selection": "Lowest combined validation loss across 15 epochs",

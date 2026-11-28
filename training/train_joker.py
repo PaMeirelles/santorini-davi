@@ -51,9 +51,9 @@ def stop_requested():
 
 
 class ContextRows:
-    def __init__(self):
+    def __init__(self, context_path=None):
         self.rows = np.memmap(DATASET / 'samples.bin', dtype=RECORD, mode='r')
-        self.contexts = np.memmap(HERE / 'context.bin', dtype=CONTEXT_RECORD, mode='r')
+        self.contexts = np.memmap(context_path or HERE / 'context.bin', dtype=CONTEXT_RECORD, mode='r')
         if len(self.rows) != len(self.contexts): raise ValueError('Context alignment mismatch')
         self.dtype = np.dtype(RECORD.descr + [('turn_context', CONTEXT_RECORD)])
 
@@ -67,8 +67,8 @@ class ContextRows:
         return enriched
 
 
-def split_data(path, manifest, smoke=False):
-    data = ContextRows()
+def split_data(path, manifest, smoke=False, *, context_path=None):
+    data = ContextRows(context_path)
     train = np.load(DATASET / 'train-indices.npy')
     validation = np.load(DATASET / 'validation-indices.npy')
     assert len(data) == manifest['samples']
