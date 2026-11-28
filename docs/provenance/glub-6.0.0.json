@@ -1,0 +1,27 @@
+{
+  "version": "Davi 6.0.0 Glub",
+  "status": "candidate",
+  "base_version": "Davi 5.1.0 Route",
+  "source_commit": "2f3f53b369efbf9379654d134ab6eb35c6355669",
+  "training_source_commit": "cc55d22b2a0553d48c37b241f983d06716d1f907",
+  "prepared_rows_sha256": "698d06326bd5fa106239bd231919a26df78791649b72518b180961c9e1c3131c",
+  "executable": "Davi_6.0.0_Glub.exe",
+  "executable_sha256": "66d834865592f37b626c4d504d9d5994488fe32aa7b8aabde0c2b6f42a1f76c1",
+  "torchscript_sha256": "c465bf1fc4e37684a6d592b21f2fb181d2f91dfbf490a2b40313acb0beaa8000",
+  "weights_sha256": "ddf7ff3917ce0460f4011aa8071a4c433708ae8ad8904c179b9fcf725aa56f9f",
+  "selected_epoch": 3,
+  "completed_epochs": 4,
+  "validation_value_loss": 0.493099082398359,
+  "validation_policy_loss": 1.0254783698954772,
+  "validation_combined_loss": 1.5185774522938362,
+  "mcts_batch_size": 32,
+  "mediator_rules_commit": "66338b4",
+  "validation": {
+    "torchscript_reload": "passed on 32 held-out sample rows",
+    "artemis_vs_minotaur_protocol_wins": [
+      "c3d3e3d3",
+      "c3c2d3c2"
+    ],
+    "strength_test": "pending"
+  }
+}

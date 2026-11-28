@@ -1,0 +1,24 @@
+{
+  "name": "glub-6.0.0",
+  "selected_epoch": 3,
+  "weights_sha256": "ddf7ff3917ce0460f4011aa8071a4c433708ae8ad8904c179b9fcf725aa56f9f",
+  "training_run": "C:\\Users\\rafae\\CLionProjects\\santorini-davi-glub\\data\\glub-run",
+  "training_manifest_sha256": "a3a4e7ab012c6de6e0f293bcf9b18c95d5ff7f101fef706400d1ffd31431d53c",
+  "input_planes": 36,
+  "parameters": 4609222,
+  "architecture_sha256": "7177462be860c90afc76bdbc563e96c48418817eb1b69b1baf85a42f9ed4525d",
+  "torchscript_sha256": "c465bf1fc4e37684a6d592b21f2fb181d2f91dfbf490a2b40313acb0beaa8000",
+  "torchscript_reload_output_check": "passed on 32 held-out sample rows",
+  "engine_source_sha256": {
+    "board.cpp": "97d7a4dc342c389ab5a5e30977478229db1a60d48877dde58dbfa701e148cfa7",
+    "board.h": "9c1c0636aee5788411709ffe12091c00ab1157518e0ea8b94c76ed5529e8ff68",
+    "constants.h": "b7ce2636cd3c776950bc642717aa503a60ca42d5745ee8133e66ccb6c23003e8",
+    "context_planes.h": "c23b199b2950b204dac9570b9472f29d57be27cfb5cd7ae8d1c8f866988d3b15",
+    "evaluation.h": "a8ba1d9c9c02e2bda09c46105d7477aba60da9e216b0c5b0de66da9dea6c31cc",
+    "main.cpp": "1414dd92e5d92a052cb33adc7d880d6b21f2f01e67d51565432a7b0b387c9890",
+    "moves.cpp": "e92fceccd8a1804b2924f6909285218be616bb504ed6f17108e216300f041aa6",
+    "moves.h": "ddf5cf1b83a2af26687fcb584d27a663ed0a0c7a1758bb3e71b73d0dce47dd78",
+    "run.h": "cebb5f0aa4f0bdb371f9eb9a094844f2aa2e042e6d9fc149ad946dd0039b026f",
+    "search.h": "0dbacc0e6b39f625c63127861332a7c2d2e8443287d9ffa2a1833b81ad375606"
+  }
+}
