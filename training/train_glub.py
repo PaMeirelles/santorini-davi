@@ -67,24 +67,92 @@ def verify_source(source):
     return corpus, dataset
 
 
-def train(source, corpus, dataset, run_dir):
+def load_training(corpus, run_dir):
     os.environ["DAVI_CORPUS"] = str(corpus)
     os.environ["DAVI_SAGE_RUN"] = str(run_dir)
     import train_joker as training
 
+    return training
+
+
+def dataset_recipe(source, dataset):
+    return {
+        "version": VERSION,
+        "dataset_manifest_sha256": sha256(source / "dataset.json"),
+        "training_views_per_row": ORIENTATIONS,
+        "validation_views_per_row": 1,
+        "games": dataset["games"],
+        "train_examples_per_epoch": ORIENTATIONS * dataset["split"]["train_samples"],
+        "validation_samples": dataset["split"]["validation_samples"],
+    }
+
+
+def open_prepared(run_dir, recipe):
+    manifest = json.loads((run_dir / "prepared-data.json").read_text(encoding="utf-8"))
+    path = run_dir / "glub-rows.npy"
+    if manifest["recipe"] != recipe or sha256(path) != manifest["rows_sha256"]:
+        raise ValueError("Prepared Glub rows or frozen source have changed")
+    rows = np.load(path, mmap_mode="r")
+    if len(rows) != recipe["train_examples_per_epoch"] + recipe["validation_samples"]:
+        raise ValueError("Unexpected prepared Glub row count")
+    return rows, manifest
+
+
+def prepare(source, corpus, dataset, run_dir, training):
+    recipe = dataset_recipe(source, dataset)
+    manifest_path = run_dir / "prepared-data.json"
+    if manifest_path.exists():
+        _, manifest = open_prepared(run_dir, recipe)
+        print(json.dumps(manifest, indent=2), flush=True)
+        return
+    data, train_indices, validation = training.split_data(
+        corpus / "samples.bin", dataset, context_path=source / "context.bin")
+    views = SymmetryRows(data)
+    train_count = recipe["train_examples_per_epoch"]
+    temporary = run_dir / "glub-rows.tmp.npy"
+    prepared = np.lib.format.open_memmap(
+        temporary, mode="w+", dtype=data.dtype, shape=(train_count + len(validation),))
+    transforms = np.arange(ORIENTATIONS)
+    chunk_size = 8192
+    try:
+        for start in range(0, len(train_indices), chunk_size):
+            indices = train_indices[start:start + chunk_size]
+            row_ids = (indices[:, None] * ORIENTATIONS + transforms).ravel()
+            begin = start * ORIENTATIONS
+            prepared[begin:begin + len(row_ids)] = views[row_ids]
+        for start in range(0, len(validation), chunk_size):
+            indices = validation[start:start + chunk_size]
+            begin = train_count + start
+            prepared[begin:begin + len(indices)] = data[indices]
+        prepared.flush()
+    finally:
+        del prepared
+    manifest = {
+        "recipe": recipe,
+        "preparation_commit": subprocess.check_output(
+            ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
+        "rows_sha256": sha256(temporary),
+    }
+    temporary.replace(run_dir / "glub-rows.npy")
+    training.save_json(manifest_path.name, manifest)
+    print(json.dumps(manifest, indent=2), flush=True)
+
+
+def run(action, source, corpus, dataset, run_dir):
+    training = load_training(corpus, run_dir)
     with (run_dir / "running.lock").open("x", encoding="utf-8") as lock:
         lock.write(str(os.getpid()))
     try:
+        if action == "prepare":
+            prepare(source, corpus, dataset, run_dir, training)
+            return
+        recipe = dataset_recipe(source, dataset)
+        data, prepared = open_prepared(run_dir, recipe)
         manifest = {
-            "version": VERSION,
+            **recipe,
             "source_commit": subprocess.check_output(
                 ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True).strip(),
-            "dataset_manifest_sha256": sha256(source / "dataset.json"),
-            "training_views_per_row": ORIENTATIONS,
-            "validation_views_per_row": 1,
-            "games": dataset["games"],
-            "train_examples_per_epoch": ORIENTATIONS * dataset["split"]["train_samples"],
-            "validation_samples": dataset["split"]["validation_samples"],
+            "prepared_rows_sha256": prepared["rows_sha256"],
         }
         manifest_path = run_dir / "run-manifest.json"
         if manifest_path.exists():
@@ -92,19 +160,18 @@ def train(source, corpus, dataset, run_dir):
                 raise ValueError("Existing Glub run uses a different recipe or source")
         else:
             training.save_json(manifest_path.name, manifest)
-        data, train_indices, validation = training.split_data(
-            corpus / "samples.bin", dataset, context_path=source / "context.bin")
-        train_views = (train_indices.astype(np.int32)[:, None] * ORIENTATIONS
-                       + np.arange(ORIENTATIONS, dtype=np.int32)).ravel()
+        train_count = recipe["train_examples_per_epoch"]
+        train_indices = np.arange(train_count, dtype=np.int32)
+        validation = np.arange(train_count, len(data), dtype=np.int32)
         training.train(corpus / "samples.bin", dataset, artifact_name=ARTIFACT,
-                       data_split=(SymmetryRows(data), train_views, validation * ORIENTATIONS))
+                       data_split=(data, train_indices, validation))
     finally:
         (run_dir / "running.lock").unlink()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("check", "train"))
+    parser.add_argument("action", choices=("check", "prepare", "train"))
     parser.add_argument("--source-run", type=Path, default=DEFAULT_SOURCE)
     parser.add_argument("--run-dir", type=Path, default=ROOT / "data" / "glub-run")
     args = parser.parse_args()
@@ -118,7 +185,7 @@ def main():
         run_dir = args.run_dir.resolve()
         if run_dir in (source, corpus):
             parser.error("Glub requires its own output directory")
-        train(source, corpus, dataset, run_dir)
+        run(args.action, source, corpus, dataset, run_dir)
 
 
 if __name__ == "__main__":
