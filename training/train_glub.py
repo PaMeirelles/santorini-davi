@@ -110,23 +110,21 @@ def prepare(source, corpus, dataset, run_dir, training):
     views = SymmetryRows(data)
     train_count = recipe["train_examples_per_epoch"]
     temporary = run_dir / "glub-rows.tmp.npy"
-    prepared = np.lib.format.open_memmap(
-        temporary, mode="w+", dtype=data.dtype, shape=(train_count + len(validation),))
     transforms = np.arange(ORIENTATIONS)
     chunk_size = 8192
-    try:
+    with temporary.open("wb") as output:
+        np.lib.format.write_array_header_2_0(output, {
+            "descr": np.lib.format.dtype_to_descr(data.dtype),
+            "fortran_order": False,
+            "shape": (train_count + len(validation),),
+        })
         for start in range(0, len(train_indices), chunk_size):
             indices = train_indices[start:start + chunk_size]
             row_ids = (indices[:, None] * ORIENTATIONS + transforms).ravel()
-            begin = start * ORIENTATIONS
-            prepared[begin:begin + len(row_ids)] = views[row_ids]
+            views[row_ids].tofile(output)
         for start in range(0, len(validation), chunk_size):
             indices = validation[start:start + chunk_size]
-            begin = train_count + start
-            prepared[begin:begin + len(indices)] = data[indices]
-        prepared.flush()
-    finally:
-        del prepared
+            data[indices].tofile(output)
     manifest = {
         "recipe": recipe,
         "preparation_commit": subprocess.check_output(
