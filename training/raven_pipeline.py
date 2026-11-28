@@ -66,7 +66,7 @@ def stop_requested():
         raise InterruptedError("STOP file requested a graceful stop")
 
 
-def snapshot():
+def snapshot(all_postgres=False, replay_files=()):
     raw = HERE / "raw"
     raw.mkdir(exist_ok=True)
     sqlite_target = raw / "matches.db"
@@ -85,9 +85,9 @@ def snapshot():
         })
         with sqlite3.connect(sqlite_target.as_uri() + "?mode=ro", uri=True) as c:
             cutoff = c.execute("SELECT max(Date) FROM TB_MATCHES").fetchone()[0]
-        sql = """SELECT m.match_id, m.winner_side, m.result_type, m.timestamp,
+        query = """SELECT m.match_id, m.winner_side, m.result_type, m.timestamp,
           m.starting_pos::text AS packed, m.moves AS binary,
-          r.starting_position AS position, r.moves AS text_moves,
+          {position} AS position, {moves} AS text_moves,
           eg.engine_name AS gray_engine, eb.engine_name AS blue_engine,
           gg.god_name AS gray_god, gb.god_name AS blue_god
           FROM tb_matches m
@@ -97,28 +97,51 @@ def snapshot():
           JOIN tb_engines eb ON eb.engine_id=b.engine_id
           JOIN tb_gods gg ON gg.god_id=g.god_id
           JOIN tb_gods gb ON gb.god_id=b.god_id
-          LEFT JOIN tb_match_replays r ON r.match_id=m.match_id
-          WHERE cardinality(r.moves)>0 OR m.timestamp > CAST(:cutoff AS timestamptz)
+          WHERE {coverage}
           ORDER BY m.match_id"""
         try:
             with engine.connect() as c:
                 c.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                 assert c.execute(text("SHOW transaction_read_only")).scalar_one() == "on"
+                columns = {row[0] for row in c.execute(text(
+                    "SELECT attname FROM pg_attribute WHERE attrelid='tb_matches'::regclass AND attnum>0 AND NOT attisdropped"
+                ))}
+                position = "m.full_starting_pos" if "full_starting_pos" in columns else "NULL::text"
+                moves = "m.moves_text" if "moves_text" in columns else "NULL::text"
+                fallback = "octet_length(m.moves)>0" if all_postgres else "m.timestamp > CAST(:cutoff AS timestamptz)"
+                sql = query.format(position=position, moves=moves, coverage=f"(length({moves})>0 OR {fallback})")
                 with pg_target.with_suffix(".tmp").open("w", encoding="utf-8") as out:
                     count = 0
-                    for item in c.execute(text(sql), {"cutoff": cutoff + "-03:00"}):
+                    params = {} if all_postgres else {"cutoff": cutoff + "-03:00"}
+                    for item in c.execution_options(yield_per=2048).execute(text(sql), params):
                         row = dict(item._mapping)
                         row["binary"] = bytes(row["binary"]).hex() if row["binary"] is not None else None
                         out.write(json.dumps(row, default=str) + "\n")
                         count += 1
             pg_target.with_suffix(".tmp").replace(pg_target)
-            event("postgres_snapshot", games=count, cutoff=cutoff)
+            event("postgres_snapshot", games=count, cutoff=None if all_postgres else cutoff)
         finally:
             engine.dispose()
+    extra = raw / "extra-replays.jsonl"
+    if replay_files and not extra.exists():
+        with extra.with_suffix(".tmp").open("w", encoding="utf-8") as out:
+            for path in replay_files:
+                data = path.read_bytes()
+                complete = data[:data.rfind(b"\n") + 1]
+                for line in complete.splitlines():
+                    if line.strip():
+                        record = json.loads(line)
+                        out.write(json.dumps({"path": str(path), "record": record}) + "\n")
+        extra.with_suffix(".tmp").replace(extra)
+    files = [sqlite_target, pg_target]
+    if extra.exists():
+        files.append(extra)
     sources = {str(p.relative_to(HERE)): {"bytes": p.stat().st_size, "sha256": sha(p)}
-               for p in [sqlite_target, pg_target]}
+               for p in files}
     save_json("source-manifest.json", {"at": now(), "sources": sources,
-        "original_databases": "Read-only; full SQLite snapshot plus PostgreSQL exact replays and newer rows."})
+        "all_postgres_replay_rows": all_postgres,
+        "extra_replay_paths": [str(path) for path in replay_files],
+        "original_databases": "Read-only SQLite and PostgreSQL snapshots."})
 
 
 def decode_binary(row):
@@ -175,7 +198,7 @@ def games():
             row = json.loads(line)
             try:
                 if row["position"] and row["text_moves"]:
-                    pos, moves = row["position"], row["text_moves"]
+                    pos, moves = row["position"], row["text_moves"].split()
                 else:
                     pos, moves = decode_binary(row)
                 yield {"source": "postgres", "id": row["match_id"], "position": pos,
@@ -184,6 +207,25 @@ def games():
                        "engines": [row["gray_engine"], row["blue_engine"]]}
             except Exception as exc:
                 yield {"source": "postgres", "id": row["match_id"], "decode_error": str(exc)}
+
+
+    extra = HERE / "raw/extra-replays.jsonl"
+    if extra.exists():
+        with extra.open(encoding="utf-8") as source:
+            for index, line in enumerate(source, 1):
+                archived = json.loads(line)
+                row = archived["record"]
+                try:
+                    result = int(row["result"])
+                    if result == 0 or not row["moves"]:
+                        raise ValueError("Archive replay has no decided game with moves")
+                    yield {"source": "archive", "id": row.get("match_id", f"{archived['path']}:{index}"),
+                           "position": row["position"], "moves": row["moves"],
+                           "winner": 1 if result > 0 else -1, "date": row.get("finished_at"),
+                           "result_type": {1: "N", 2: "T", 3: "I"}.get(abs(result), "?"),
+                           "engines": [row["gray_engine"], row["blue_engine"]]}
+                except (KeyError, ValueError, TypeError) as exc:
+                    yield {"source": "archive", "id": index, "decode_error": str(exc)}
 
 
 def phase_samples(board, move):
@@ -311,17 +353,32 @@ def prepare(limit=None):
     return target, result
 
 
-def split_data(path, manifest, smoke=False):
+def split_data(path, manifest, smoke=False, reserved_starts=()):
     data = np.memmap(path, dtype=RECORD, mode="r")
     prefix = "smoke-" if smoke else ""
     train_path, val_path = HERE / (prefix + "train-indices.npy"), HERE / (prefix + "validation-indices.npy")
-    if train_path.exists() and val_path.exists():
+    reserved = sorted(set(reserved_starts))
+    audit_path = HERE / (prefix + "split-audit.json")
+    if train_path.exists() and val_path.exists() and audit_path.exists():
+        saved_reserved = json.loads(audit_path.read_text())["reserved_starts"] if reserved else []
+        if saved_reserved != reserved:
+            raise ValueError("Cached split uses different reserved match starts")
         return data, np.load(train_path), np.load(val_path)
-    validation = np.flatnonzero(data["validation"] == 1)
-    train = np.flatnonzero(data["validation"] == 0)
+    reserved_rows = np.zeros(len(data), dtype=bool)
+    if reserved:
+        reserve = set(reserved)
+        with (HERE / "accepted-games.jsonl").open(encoding="utf-8") as source:
+            for line in source:
+                game = json.loads(line)
+                if game["starting_symmetry_key"] in reserve:
+                    begin = game["row_start"]
+                    reserved_rows[begin:begin + game["row_count"]] = True
+    validation = np.flatnonzero((data["validation"] == 1) & ~reserved_rows)
+    train = np.flatnonzero((data["validation"] == 0) & ~reserved_rows)
     if not len(validation) or not len(train):
         raise ValueError("No train/validation split; increase smoke limit")
-    keys = np.unique(data["key"][validation])
+    validation_keys = np.unique(data["key"][validation])
+    keys = np.union1d(validation_keys, np.asarray(reserved, dtype="S54"))
     keep = np.ones(len(train), dtype=bool)
     for begin in range(0, len(train), 100000):
         stop_requested()
@@ -337,7 +394,8 @@ def split_data(path, manifest, smoke=False):
     np.save(val_path, validation)
     audit = {"at": now(), "train_samples": len(train), "validation_samples": len(validation),
              "train_rows_purged_for_d4_overlap": removed,
-             "validation_distinct_full_board_classes": len(keys),
+             "validation_distinct_full_board_classes": len(validation_keys),
+             "reserved_starts": reserved, "rows_removed_from_reserved_starting_games": int(reserved_rows.sum()),
              "train_distinct_full_board_classes": len(np.unique(data["key"][train])),
              "physical_full_positions": len(np.unique(data["position"].copy().view("S54").reshape(-1))),
              "distinct_full_board_classes": len(np.unique(data["key"])),
@@ -519,6 +577,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--smoke", action="store_true")
     parser.add_argument("--prepare-only", action="store_true")
+    parser.add_argument("--all-postgres", action="store_true", help="Read all replay-bearing PostgreSQL matches")
+    parser.add_argument("--replay", action="append", type=Path, default=[], help="Supplement with archived replay JSONL")
     args = parser.parse_args()
     lock = HERE / "running.lock"
     handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -541,7 +601,7 @@ def main():
                            "loss_weights": [1.0, 1.0], "seed": 42, "initialization": "from scratch",
                            "precision": "float32", "sample_weights": "uniform"},
                 "scope": "Retrain existing Raven method on expanded validated game logs. New search-label/quality-weighting method reserved for Davi 3."})
-        snapshot()
+        snapshot(args.all_postgres, args.replay)
         path, manifest = prepare(500 if args.smoke else None)
         if not args.prepare_only:
             train(path, manifest, args.smoke)

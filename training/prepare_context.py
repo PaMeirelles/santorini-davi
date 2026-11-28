@@ -17,10 +17,16 @@ def sha(path):
     return digest.hexdigest()
 
 
-def main():
+def prepare_context_data(require_frozen=True):
     JOKER_RUN.mkdir(parents=True, exist_ok=True)
     target = JOKER_RUN / 'context.bin'
     manifest = JOKER_RUN / 'dataset.json'
+    if manifest.exists() and target.exists() and not require_frozen:
+        existing = json.loads(manifest.read_text())
+        if sha(target) != existing['context_sha256'] or any(sha(DATASET / key) != expected
+                for key, expected in existing['source_sha256'].items()):
+            raise ValueError('Prepared context or corpus changed')
+        return existing
     if manifest.exists() or target.exists():
         raise RuntimeError('Refusing to overwrite prepared context data')
     frozen = json.loads((BASE.parent / 'docs/provenance/joker-context-dataset.json').read_text())['source_sha256']
@@ -28,7 +34,7 @@ def main():
     for name in ('samples.bin', 'accepted-games.jsonl', 'train-indices.npy',
                  'validation-indices.npy', 'dataset.json', 'split-audit.json'):
         digest = sha(DATASET / name)
-        if digest != frozen[name]:
+        if require_frozen and digest != frozen[name]:
             raise ValueError(f'Frozen source changed: {name}')
         fingerprints[name] = digest
     audit = json.loads((DATASET / 'split-audit.json').read_text())
@@ -72,7 +78,8 @@ def main():
               'preparation_seconds': time.monotonic() - began}
     manifest.write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result, indent=2))
+    return result
 
 
 if __name__ == '__main__':
-    main()
+    prepare_context_data()

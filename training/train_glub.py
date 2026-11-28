@@ -1,5 +1,6 @@
-"""Train Glub on all eight orientations of Route's frozen training rows."""
+"""Train Glub on all eight orientations of the refreshed, replay-validated training rows."""
 import argparse
+import ctypes
 from hashlib import file_digest
 import json
 import os
@@ -12,9 +13,9 @@ from board_symmetry import TRANSFORMS
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_SOURCE = ROOT.with_name("santorini-davi-sage") / "data" / "sage-run"
-VERSION = "Davi 6.0.0 Glub"
-ARTIFACT = "glub-6.0.0"
+DEFAULT_SOURCE = ROOT / "data" / "glub-61-context"
+VERSION = "Davi 6.1.0 Glub"
+ARTIFACT = "glub-6.1.0"
 BOARD_SOURCES = np.asarray(TRANSFORMS)
 ORIENTATIONS = len(BOARD_SOURCES)
 DESTINATIONS = np.argsort(BOARD_SOURCES, axis=1)
@@ -49,21 +50,17 @@ def sha256(path):
 
 def verify_source(source):
     dataset = json.loads((source / "dataset.json").read_text(encoding="utf-8"))
-    frozen = json.loads((ROOT / "docs/provenance/joker-context-dataset.json").read_text(encoding="utf-8"))
-    for field in ("source_sha256", "context_sha256", "games", "samples", "split"):
-        if dataset[field] != frozen[field]:
-            raise ValueError(f"Expected Route's original frozen corpus: {field} differs")
     if dataset["input_planes"] != 36:
         raise ValueError("Expected the 36-plane context used by Route")
     corpus = Path(dataset["source_dataset"]).resolve(strict=True)
-    inputs = {corpus / name: digest for name, digest in frozen["source_sha256"].items()}
-    inputs[source / "context.bin"] = frozen["context_sha256"]
+    inputs = {corpus / name: digest for name, digest in dataset["source_sha256"].items()}
+    inputs[source / "context.bin"] = dataset["context_sha256"]
     for path, expected in inputs.items():
         if sha256(path) != expected:
-            raise ValueError(f"Frozen Route input changed: {path}")
+            raise ValueError(f"Frozen Glub input changed: {path}")
     audit = json.loads((corpus / "split-audit.json").read_text(encoding="utf-8"))
     if audit["remaining_full_d4_overlap"] != 0:
-        raise ValueError("Route training and validation overlap under D4")
+        raise ValueError("Training and validation overlap under D4")
     return corpus, dataset
 
 
@@ -140,6 +137,8 @@ def run(action, source, corpus, dataset, run_dir):
     training = load_training(corpus, run_dir)
     with (run_dir / "running.lock").open("x", encoding="utf-8") as lock:
         lock.write(str(os.getpid()))
+    if os.name == "nt":
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     try:
         if action == "prepare":
             prepare(source, corpus, dataset, run_dir, training)
@@ -163,20 +162,27 @@ def run(action, source, corpus, dataset, run_dir):
         validation = np.arange(train_count, len(data), dtype=np.int32)
         training.train(corpus / "samples.bin", dataset, artifact_name=ARTIFACT,
                        data_split=(data, train_indices, validation))
+    except InterruptedError as exc:
+        training.event("stopped", reason=str(exc))
+    except BaseException as exc:
+        training.event("failed", error=repr(exc))
+        raise
     finally:
         (run_dir / "running.lock").unlink()
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetThreadExecutionState(0x80000000)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("check", "prepare", "train"))
     parser.add_argument("--source-run", type=Path, default=DEFAULT_SOURCE)
-    parser.add_argument("--run-dir", type=Path, default=ROOT / "data" / "glub-run")
+    parser.add_argument("--run-dir", type=Path, default=ROOT / "data" / "glub-61-run")
     args = parser.parse_args()
     source = args.source_run.resolve(strict=True)
     corpus, dataset = verify_source(source)
     if args.action == "check":
-        print(f"Verified {dataset['games']:,} frozen Route games, "
+        print(f"Verified {dataset['games']:,} validated games, "
               f"{dataset['split']['train_samples'] * ORIENTATIONS:,} training views per epoch, "
               f"and {dataset['split']['validation_samples']:,} unchanged validation rows.")
     else:
