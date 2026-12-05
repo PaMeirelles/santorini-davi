@@ -34,7 +34,7 @@ struct SearchParams {
     // Tree reuse: keep the tree between searches and start the next one from the node of
     // the new position (found by comparing positions, up to two turns below the old root).
     // Off reproduces Hope 7.0.0.
-    bool reuse = false;
+    bool reuse = true;
 };
 inline SearchParams& search_params() {
     static SearchParams params;

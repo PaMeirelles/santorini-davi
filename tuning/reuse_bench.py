@@ -29,7 +29,7 @@ from game.board import Board, MOVE_CLASSES  # noqa: E402
 
 SOURCE = Path("C:/Users/rafae/CLionProjects/santorini-davi-explore/tuning/runs/sens-glub-3000.jsonl")
 HOPE = "C:/Users/rafae/CLionProjects/santorini-davi-hope/engine/build/Davi_hope.exe"
-REUSE = str(HERE.parent / "engine/build/Davi_reuse.exe")
+REUSE = str(HERE.parent / "engine/build/Davi_bis.exe")
 MAX_PLIES = 120
 
 
