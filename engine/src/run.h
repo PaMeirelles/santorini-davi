@@ -56,6 +56,7 @@ public:
                 int btime = 1000;
                 bool output_score = false;
                 bool output_nodes = false;
+                bool output_reused = false;
                 std::optional<int> depth_opt = std::nullopt;
 
                 std::string token;
@@ -68,6 +69,8 @@ public:
                         output_score = true;
                     } else if (token == "nodes") {
                         output_nodes = true;
+                    } else if (token == "reused") {
+                        output_reused = true;
                     } else if (token == "depth" || token == "maxnodes") {  // maxnodes: mediator node matches; Davi counts evaluated nodes
                         int d;
                         if (ss >> d) {
@@ -81,7 +84,7 @@ public:
                     remaining_time_ms = (board->get_turn() == 1) ? gtime : btime;
                 }
 
-                SearchResult result = get_best_move(*board, remaining_time_ms, depth_opt, batch_size);
+                SearchResult result = get_best_move(*board, remaining_time_ms, depth_opt, batch_size, &tree);
 
                 if (output_score) {
                     std::cout << "info score " << result.score << std::endl;
@@ -89,12 +92,15 @@ public:
                 if (output_nodes) {
                     std::cout << "info nodes " << result.nodes << std::endl;
                 }
+                if (output_reused) {
+                    std::cout << "info reused " << result.reused << std::endl;
+                }
 
                 std::string bestmove_str = translate_sequence(result.best_action_sequence, *board);
                 std::cout << "bestmove " << bestmove_str << std::endl;
 
             } else if (command == "setoption") {
-                // setoption name <cpuct|fpu_value|fpu_relative|fpu_reduction|solver|win_check> value <v>
+                // setoption name <cpuct|fpu_value|fpu_relative|fpu_reduction|solver|win_check|reuse> value <v>
                 std::string word, name, value;
                 ss >> word >> name >> word >> value;
                 SearchParams& sp = search_params();
@@ -105,10 +111,16 @@ public:
                     else if (name == "fpu_reduction") sp.fpu_reduction = std::stod(value);
                     else if (name == "solver") sp.solver = std::stoi(value) != 0;
                     else if (name == "win_check") sp.win_check = std::stoi(value) != 0;
+                    else if (name == "reuse") {
+                        sp.reuse = std::stoi(value) != 0;
+                        if (!sp.reuse) tree.clear();
+                    }
                     else std::cerr << "Unknown option: " << name << std::endl;
                 } catch (const std::exception&) {
                     std::cerr << "Bad value for " << name << ": " << value << std::endl;
                 }
+            } else if (command == "newgame") {
+                tree.clear();
             } else if (command == "quit") {
                 break;
             } else if (!command.empty()) {
@@ -119,6 +131,7 @@ public:
 
 private:
     std::optional<Board> board;
+    SearchTree tree;
 };
 
 } // namespace Santorini
