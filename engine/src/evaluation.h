@@ -62,7 +62,20 @@ namespace Santorini {
         std::array<float, Board::TOTAL_ACTIONS> policy_probs;
     };
 
-    constexpr int NN_INPUT_PLANES = 36;
+    // Planes 0..35 as before; 36..39 are the new gods (36 my Apollo, 37 my Hermes, 38 the
+    // opponent's Apollo, 39 the opponent's Hermes). The 10-way god planes 8..27 cover the
+    // original gods 0..9, Old Apollo and Old Hermes included; they stay empty for a new god.
+    constexpr int NN_INPUT_PLANES = 40;
+    constexpr int NN_NEW_GOD_PLANES = 36;
+
+    // -1 for the new gods, which have planes of their own (nn_new_god_plane).
+    constexpr int nn_god_index(Constants::God god) {
+        if (god == Constants::God::APOLLO || god == Constants::God::HERMES) return -1;
+        return static_cast<int>(god);
+    }
+    constexpr int nn_new_god_plane(Constants::God god) {
+        return god == Constants::God::APOLLO ? 0 : god == Constants::God::HERMES ? 1 : -1;
+    }
     constexpr int BOARD_PLANE_SIZE = 25;
 
     // The destination is one zeroed row of the batch. Each board supplies its own context.
@@ -89,13 +102,13 @@ namespace Santorini {
         if (b.get_turn() == 1) {
             my_workers = {workers[0], workers[1]};
             opp_workers = {workers[2], workers[3]};
-            my_god_idx = static_cast<int>(gods[0]);
-            opp_god_idx = static_cast<int>(gods[1]);
+            my_god_idx = nn_god_index(gods[0]);
+            opp_god_idx = nn_god_index(gods[1]);
         } else {
             my_workers = {workers[2], workers[3]};
             opp_workers = {workers[0], workers[1]};
-            my_god_idx = static_cast<int>(gods[1]);
-            opp_god_idx = static_cast<int>(gods[0]);
+            my_god_idx = nn_god_index(gods[1]);
+            opp_god_idx = nn_god_index(gods[0]);
         }
 
         for (int idx : my_workers) at(4, idx / 5, idx % 5) = 1.0f;
@@ -109,14 +122,23 @@ namespace Santorini {
             }
         }
 
+        const int my_plane = my_god_idx >= 0 ? 8 + my_god_idx
+            : NN_NEW_GOD_PLANES + nn_new_god_plane(gods[b.get_turn() == 1 ? 0 : 1]);
+        const int opp_plane = opp_god_idx >= 0 ? 18 + opp_god_idx
+            : NN_NEW_GOD_PLANES + 2 + nn_new_god_plane(gods[b.get_turn() == 1 ? 1 : 0]);
         for (int r = 0; r < 5; ++r) {
             for (int c = 0; c < 5; ++c) {
-                at(8 + my_god_idx, r, c) = 1.0f;
-                at(18 + opp_god_idx, r, c) = 1.0f;
+                at(my_plane, r, c) = 1.0f;
+                at(opp_plane, r, c) = 1.0f;
             }
         }
 
-        const int phase_plane = phase_idx == Board::PRE_MOVE_PHASE ? 35 : 28 + phase_idx;
+        // Hermes' second walk is shown as the move phase with the first walk as context (active
+        // worker where it ended, movement origin where it began), which no other move phase has.
+        // After the power either worker builds, so the build phase has no active worker.
+        const bool hermes_second = phase_idx == Board::HERMES_SECOND_PHASE;
+        const bool power_build = phase_idx == 1 && b.get_hermes_power();
+        const int phase_plane = phase_idx == Board::PRE_MOVE_PHASE ? 35 : hermes_second ? 28 : 28 + phase_idx;
         for (int r = 0; r < 5; ++r) {
             for (int c = 0; c < 5; ++c) {
                 at(phase_plane, r, c) = 1.0f;
@@ -124,7 +146,8 @@ namespace Santorini {
         }
 
         encode_context_planes(dst + 31 * BOARD_PLANE_SIZE,
-                              b.get_active_worker(), b.get_movement_origin(),
+                              power_build ? -1 : b.get_active_worker(),
+                              power_build ? -1 : b.get_movement_origin(),
                               b.get_previous_build(), b.get_prometheus_prebuilt());
     }
 

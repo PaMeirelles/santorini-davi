@@ -60,7 +60,7 @@ namespace Santorini::Moves {
                 break;
             }
 
-            case Constants::God::HERMES: {
+            case Constants::God::OLD_HERMES: {
                 if (from_sq != to_sq) {
                     if (adj_ok(from_sq, to_sq)) {
                         text += square_to_text(to_sq);

@@ -111,19 +111,37 @@ const std::array<std::array<uint64_t, 2>, 25> ZOBRIST_WORKERS = {{
 const uint64_t ZOBRIST_TURN = 8795195728739477946ULL;
 const uint64_t ATHENA_EFFECT = 9797547986183248330ULL;
 
-// Enum for the Gods
+// Enum for the Gods. 0 and 6 are the rules Davi was trained on (Old Apollo swaps onto any
+// square it may climb to; Old Hermes walks one worker). APOLLO may not swap up and HERMES
+// walks both workers. Position strings code 0-9 as digits, APOLLO as 'A', HERMES as 'H'.
 enum class God : int8_t {
-    APOLLO = 0,
+    OLD_APOLLO = 0,
     ARTEMIS = 1,
     ATHENA = 2,
     ATLAS = 3,
     DEMETER = 4,
     HEPHAESTUS = 5,
-    HERMES = 6,
+    OLD_HERMES = 6,
     MINOTAUR = 7,
     PAN = 8,
-    PROMETHEUS = 9
+    PROMETHEUS = 9,
+    APOLLO = 10,
+    HERMES = 11
 };
+
+// -1 for an unknown code.
+constexpr int god_from_char(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c == 'A') return static_cast<int>(God::APOLLO);
+    if (c == 'H') return static_cast<int>(God::HERMES);
+    return -1;
+}
+
+constexpr char god_to_char(God god) {
+    if (god == God::APOLLO) return 'A';
+    if (god == God::HERMES) return 'H';
+    return static_cast<char>('0' + static_cast<int>(god));
+}
     /**
      * @brief A 25x25 boolean matrix for O(1) adjacency checks.
      * ADJACENCY_MATRIX[from][to] is true if 'to' is a neighbor of 'from'.

@@ -5,6 +5,7 @@
 #include <deque>
 #include <iostream>
 #include <set>
+#include <bit>
 
 namespace Santorini {
 
@@ -52,9 +53,9 @@ void Board::_parse_position(const std::string &position) {
     else if (position[50] == '1') _turn = -1;
     else throw std::invalid_argument("Invalid turn character");
 
-    int god1_val = position[51] - '0';
-    int god2_val = position[52] - '0';
-    if (god1_val < 0 || god1_val > 9 || god2_val < 0 || god2_val > 9) {
+    int god1_val = Constants::god_from_char(position[51]);
+    int god2_val = Constants::god_from_char(position[52]);
+    if (god1_val < 0 || god2_val < 0) {
         throw std::invalid_argument("Invalid god ID");
     }
 
@@ -83,8 +84,8 @@ std::string Board::to_text() const {
         pos_str += worker_map[i];
     }
     pos_str += (_turn == 1 ? '0' : '1');
-    pos_str += std::to_string(static_cast<int>(_gods[0]));
-    pos_str += std::to_string(static_cast<int>(_gods[1]));
+    pos_str += Constants::god_to_char(_gods[0]);
+    pos_str += Constants::god_to_char(_gods[1]);
     pos_str += (_prevent_up_next_turn ? '1' : '0');
     return pos_str;
 }
@@ -133,7 +134,7 @@ void Board::make_action(int action_idx) {
             _blocks[*midpoint] == 2 && _blocks[to_sq] == 3;
         auto occupant = _which_worker_is_here(to_sq);
 
-        if (god == Constants::God::APOLLO && occupant.has_value()) {
+        if ((god == Constants::God::OLD_APOLLO || god == Constants::God::APOLLO) && occupant.has_value()) {
             _swap_workers(from_sq, to_sq);
         } else if (god == Constants::God::MINOTAUR && occupant.has_value()) {
             auto push_sq = _calculate_push_square(from_sq, to_sq).value();
@@ -151,6 +152,13 @@ void Board::make_action(int action_idx) {
             _won = true;
         }
 
+        // Hermes staying on its level (or not moving) is the power: the other worker may walk.
+        _hermes_power = god == Constants::God::HERMES && _last_move_height_diff == 0;
+        _current_phase = _hermes_power ? HERMES_SECOND_PHASE : 1;
+
+    } else if (_current_phase == HERMES_SECOND_PHASE) {
+        const int move_val = action_idx - MOVE_OFFSET;
+        _move_worker(move_val / 25, move_val % 25);
         _current_phase = 1;
 
     } else if (_current_phase == 1) {
@@ -200,6 +208,7 @@ void Board::_end_turn() {
     _start_sq_of_turn = -1;
     _last_build_sq = -1;
     _prometheus_built_early = false;
+    _hermes_power = false;
     _last_move_height_diff = 0;
 
     _current_phase = get_current_god() == Constants::God::PROMETHEUS ? PRE_MOVE_PHASE : 0;
@@ -240,7 +249,11 @@ std::vector<int> Board::generate_legal_actions() const {
     Constants::God god = _gods[current_player_idx];
     int start_idx = (_turn == 1) ? 0 : 2;
 
-    if (_current_phase == 0) {
+    if (_current_phase == 0 && god == Constants::God::HERMES) {
+        _hermes_move_actions(actions);
+    } else if (_current_phase == HERMES_SECOND_PHASE) {
+        _hermes_second_walk_actions(actions);
+    } else if (_current_phase == 0) {
         // --- PHASE 0: MOVEMENT ---
         for (int i = 0; i < 2; ++i) {
             sq_i from_sq = _workers[start_idx + i];
@@ -249,10 +262,12 @@ std::vector<int> Board::generate_legal_actions() const {
             for (sq_i to_sq : Constants::NEIGHBOURS[from_sq]) {
                 if (_blocked_by_athena(from_sq, to_sq)) continue;
 
-                if (god == Constants::God::APOLLO) {
+                if (god == Constants::God::OLD_APOLLO || god == Constants::God::APOLLO) {
                     if (_blocks[to_sq] - _blocks[from_sq] > 1) continue;
                     if (_blocks[to_sq] == 4) continue;
                     auto occupant = _which_worker_is_here(to_sq);
+                    // Apollo only swaps onto a square no higher than its own.
+                    if (occupant && god == Constants::God::APOLLO && _blocks[to_sq] > _blocks[from_sq]) continue;
                     // A swap leaves the origin occupied, so it needs another build square.
                     if (occupant && (_is_ally_worker(*occupant) || !_has_free_build_neighbor(to_sq))) continue;
                     actions.push_back(MOVE_OFFSET + from_sq * 25 + to_sq);
@@ -293,7 +308,7 @@ std::vector<int> Board::generate_legal_actions() const {
             }
 
             // Extended Reachability for Hermes
-            if (god == Constants::God::HERMES) {
+            if (god == Constants::God::OLD_HERMES) {
                 if (_has_free_build_neighbor(from_sq)) {
                     actions.push_back(MOVE_OFFSET + from_sq * 25 + from_sq);
                 }
@@ -322,8 +337,21 @@ std::vector<int> Board::generate_legal_actions() const {
     } else if (_current_phase == 1) {
         // --- PHASE 1: FIRST BUILD ---
         // Movement has already updated occupancy, including the swapped or pushed worker.
-        for (sq_i build_sq : Constants::NEIGHBOURS[_active_worker]) {
-            if (is_free(build_sq)) actions.push_back(BUILD_1_OFFSET + build_sq);
+        if (_hermes_power) {
+            // After Hermes' power either worker builds.
+            uint32_t seen = 0;
+            for (int i = start_idx; i < start_idx + 2; ++i) {
+                for (sq_i build_sq : Constants::NEIGHBOURS[_workers[i]]) {
+                    if (!((seen >> build_sq) & 1u) && is_free(build_sq)) {
+                        seen |= 1u << build_sq;
+                        actions.push_back(BUILD_1_OFFSET + build_sq);
+                    }
+                }
+            }
+        } else {
+            for (sq_i build_sq : Constants::NEIGHBOURS[_active_worker]) {
+                if (is_free(build_sq)) actions.push_back(BUILD_1_OFFSET + build_sq);
+            }
         }
 
     } else if (_current_phase == 2) {
@@ -391,6 +419,7 @@ uint64_t Board::_calculate_full_hash() const {
     if (_prometheus_built_early) {
         h ^= static_cast<uint64_t>(_last_build_sq + 1) * 0x9E3779B97F4A7C15ULL;
     }
+    if (_hermes_power) h ^= 0xC2B2AE3D27D4EB4FULL;
 
     return h;
 }
@@ -508,6 +537,90 @@ bool Board::_complete_checks(sq_i from, sq_i to, sq_i build) const {
 
 bool Board::_blocked_by_athena(const int from_sq, const int to_sq) const {
     return _prevent_up_next_turn && _blocks[to_sq] > _blocks[from_sq];
+}
+
+// ############################################################################
+// # Hermes
+// ############################################################################
+// A turn is a normal move (one worker, one step, its level may change, that worker builds) or
+// the power: each worker walks along its own level, one after the other, then either builds.
+// Phase 0 offers the level-changing steps and, for each worker, every square its first walk
+// can reach; a same-level step is offered once, as the power. HERMES_SECOND_PHASE offers the
+// other worker's walk. A walk is offered only if the turn can still end in a build, so the
+// search never meets a dead end.
+
+uint32_t Board::_opponent_mask() const {
+    const int opp = _turn == 1 ? 2 : 0;
+    return (1u << _workers[opp]) | (1u << _workers[opp + 1]);
+}
+
+uint32_t Board::_level_reach(sq_i start, uint32_t blocked) const {
+    // Squares on start's level reachable without entering `blocked`, start included.
+    const int8_t level = _blocks[start];
+    uint32_t seen = 1u << start;
+    sq_i stack[25];
+    int top = 0;
+    stack[top++] = start;
+    while (top) {
+        const sq_i sq = stack[--top];
+        for (sq_i next : Constants::NEIGHBOURS[sq]) {
+            if (((seen | blocked) >> next) & 1u || _blocks[next] != level) continue;
+            seen |= 1u << next;
+            stack[top++] = next;
+        }
+    }
+    return seen;
+}
+
+bool Board::_power_build_exists(sq_i x, sq_i y) const {
+    // Workers end on x and y: is there a square next to either to build on?
+    const uint32_t taken = (1u << x) | (1u << y) | _opponent_mask();
+    for (sq_i sq : {x, y}) {
+        for (sq_i b : Constants::NEIGHBOURS[sq]) {
+            if (!((taken >> b) & 1u) && _blocks[b] < 4) return true;
+        }
+    }
+    return false;
+}
+
+void Board::_hermes_move_actions(std::vector<int>& actions) const {
+    const int start_idx = _turn == 1 ? 0 : 2;
+    const uint32_t opponents = _opponent_mask();
+    for (int i = 0; i < 2; ++i) {
+        const sq_i from = _workers[start_idx + i];
+        const sq_i other = _workers[start_idx + 1 - i];
+        // Normal moves that change level.
+        for (sq_i to : Constants::NEIGHBOURS[from]) {
+            if (_blocks[to] == _blocks[from] || !move_checks(from, to) || _blocked_by_athena(from, to)) continue;
+            actions.push_back(MOVE_OFFSET + from * 25 + to);
+        }
+        // The power's first walk, from -> x, kept if the other worker can then end somewhere
+        // that leaves a build. On different levels the second walk does not depend on x.
+        const bool same_level = _blocks[from] == _blocks[other];
+        const uint32_t first = _level_reach(from, opponents | (1u << other));
+        uint32_t second = same_level ? 0 : _level_reach(other, opponents | (1u << from));
+        for (uint32_t xs = first; xs; xs &= xs - 1) {
+            const sq_i x = static_cast<sq_i>(std::countr_zero(xs));
+            if (same_level) second = _level_reach(other, opponents | (1u << x));
+            for (uint32_t ys = second; ys; ys &= ys - 1) {
+                if (_power_build_exists(x, static_cast<sq_i>(std::countr_zero(ys)))) {
+                    actions.push_back(MOVE_OFFSET + from * 25 + x);
+                    break;
+                }
+            }
+        }
+    }
+}
+
+void Board::_hermes_second_walk_actions(std::vector<int>& actions) const {
+    const int start_idx = _turn == 1 ? 0 : 2;
+    const sq_i x = static_cast<sq_i>(_active_worker);
+    const sq_i other = _workers[start_idx] == x ? _workers[start_idx + 1] : _workers[start_idx];
+    const uint32_t reach = _level_reach(other, _opponent_mask() | (1u << x));
+    for (uint32_t ys = reach; ys; ys &= ys - 1) {
+        const sq_i y = static_cast<sq_i>(std::countr_zero(ys));
+        if (_power_build_exists(x, y)) actions.push_back(MOVE_OFFSET + other * 25 + y);
+    }
 }
 
 bool operator<(const Board &lhs, const Board &rhs) {

@@ -10,6 +10,7 @@
 #include "board.h"
 #include "moves.h"
 #include "search.h"
+#include "move_text.h"
 
 namespace Santorini {
 
@@ -19,63 +20,8 @@ class SantoriniEngine {
 public:
     explicit SantoriniEngine(size_t batch_size = DEFAULT_MCTS_BATCH_SIZE) : batch_size(batch_size) {}
 
-    static std::string sq_to_text(int sq) {
-        if (sq < 0 || sq > 24) return "";
-        char r = 'a' + (sq % 5);
-        char c = '1' + (sq / 5);
-        return std::string({r, c});
-    }
-
     std::string translate_sequence(const std::vector<int>& seq, const Board& original_board) const {
-        if (seq.empty()) return "none";
-
-        int from_sq = -1, to_sq = -1, build1 = -1, build2 = -1;
-        bool dome = false;
-
-        for (int act : seq) {
-            if (act >= Board::MOVE_OFFSET && act < Board::BUILD_1_OFFSET) {
-                from_sq = act / 25;
-                to_sq = act % 25;
-            } else if (act >= Board::BUILD_1_OFFSET && act < Board::BUILD_2_OFFSET) {
-                build1 = act - Board::BUILD_1_OFFSET;
-            } else if (act >= Board::BUILD_2_OFFSET && act <= 674) {
-                build2 = act - Board::BUILD_2_OFFSET;
-            } else if (act == Board::DOME_ACTION) {
-                dome = true;
-            }
-        }
-
-        if (from_sq == -1 || to_sq == -1) return "none";
-
-        Constants::God god = original_board.get_current_god();
-        if (god == Constants::God::HERMES) {
-            if (build1 == -1) return "none";
-            return Moves::Move(from_sq, to_sq, build1, god).to_text(original_board);
-        }
-        if (god == Constants::God::ARTEMIS) {
-            return Moves::Move(from_sq, to_sq, build1 == -1 ? from_sq : build1, god).to_text(original_board);
-        }
-        std::string res = sq_to_text(from_sq);
-        res += sq_to_text(to_sq);
-        if (build1 != -1) {
-            res += sq_to_text(build1);
-        }
-        else {
-            res += sq_to_text(from_sq);
-        }
-
-        // Append God specific extra build components
-        if (god == Constants::God::PROMETHEUS && build2 != -1) {
-            res += sq_to_text(build2);
-        } else if (god == Constants::God::DEMETER && build2 != -1) {
-            res += sq_to_text(build2);
-        } else if (god == Constants::God::HEPHAESTUS && build2 != -1) {
-            res += sq_to_text(build2);
-        } else if (god == Constants::God::ATLAS && dome) {
-            res += "D";
-        }
-
-        return res;
+        return sequence_to_text(seq, original_board);
     }
 
     void run() {
@@ -122,7 +68,7 @@ public:
                         output_score = true;
                     } else if (token == "nodes") {
                         output_nodes = true;
-                    } else if (token == "depth") {
+                    } else if (token == "depth" || token == "maxnodes") {  // maxnodes: mediator node matches; Davi counts evaluated nodes
                         int d;
                         if (ss >> d) {
                             depth_opt = d;
@@ -147,6 +93,20 @@ public:
                 std::string bestmove_str = translate_sequence(result.best_action_sequence, *board);
                 std::cout << "bestmove " << bestmove_str << std::endl;
 
+            } else if (command == "setoption") {
+                // setoption name <cpuct|fpu_value|fpu_relative|fpu_reduction> value <v>
+                std::string word, name, value;
+                ss >> word >> name >> word >> value;
+                SearchParams& sp = search_params();
+                try {
+                    if (name == "cpuct") sp.cpuct = std::stod(value);
+                    else if (name == "fpu_value") sp.fpu_value = std::stod(value);
+                    else if (name == "fpu_relative") sp.fpu_relative = std::stoi(value) != 0;
+                    else if (name == "fpu_reduction") sp.fpu_reduction = std::stod(value);
+                    else std::cerr << "Unknown option: " << name << std::endl;
+                } catch (const std::exception&) {
+                    std::cerr << "Bad value for " << name << ": " << value << std::endl;
+                }
             } else if (command == "quit") {
                 break;
             } else if (!command.empty()) {

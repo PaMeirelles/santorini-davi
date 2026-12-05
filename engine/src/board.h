@@ -5,6 +5,7 @@
 #include <array>
 #include <optional>
 #include <memory>
+#include <cstdint>
 #include "constants.h"
 
 // If you have completely migrated away from the Move struct in your test suite,
@@ -24,6 +25,9 @@ public:
     static constexpr int DOME_ACTION = 676;
     static constexpr int TOTAL_ACTIONS = 677;
     static constexpr int PRE_MOVE_PHASE = 3;
+    // Hermes' power: the first worker has walked along its level; now the other one may walk
+    // (a MOVE action from its square, possibly to the same square). Then phase 1 builds.
+    static constexpr int HERMES_SECOND_PHASE = 4;
 
     // --- Public Interface ---
     explicit Board(const std::string& position);
@@ -51,6 +55,7 @@ public:
     int get_movement_origin() const { return _start_sq_of_turn; }
     int get_previous_build() const { return _last_build_sq; }
     bool get_prometheus_prebuilt() const { return _prometheus_built_early; }
+    bool get_hermes_power() const { return _hermes_power; }
     bool move_checks(sq_i from, sq_i to) const;
     std::optional<sq_i> artemis_midpoint(sq_i from, sq_i to) const;
 
@@ -73,6 +78,7 @@ private:
     int _last_build_sq = -1;
     int _start_sq_of_turn = -1;
     bool _prometheus_built_early = false;
+    bool _hermes_power = false;   // Hermes used the power this turn: either worker builds
 
     // --- Private Helper Methods ---
     void _parse_position(const std::string& position);
@@ -100,6 +106,13 @@ private:
     // Ends the full turn, resetting phase to 0, toggling the turn, and applying Athena's logic
     void _end_turn();
     std::vector<int> _prometheus_pre_move_actions() const;
+
+    // Hermes (both workers walk)
+    uint32_t _opponent_mask() const;
+    uint32_t _level_reach(sq_i start, uint32_t blocked) const;
+    bool _power_build_exists(sq_i x, sq_i y) const;
+    void _hermes_move_actions(std::vector<int>& actions) const;
+    void _hermes_second_walk_actions(std::vector<int>& actions) const;
 
 
     // --- Test Framework Friends ---

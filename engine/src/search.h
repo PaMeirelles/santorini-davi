@@ -18,6 +18,20 @@ using sq_i = int8_t;
 constexpr int MATE = 10000;
 constexpr int DEFAULT_MCTS_BATCH_SIZE = 16;
 
+// Exploration settings, changeable with setoption. Defaults reproduce the untuned search:
+// c_puct 1.4 and an unvisited child valued at 0 (fpu_value). With fpu_relative set, an
+// unvisited child is valued at its parent's Q (from the chooser's side) minus fpu_reduction.
+struct SearchParams {
+    double cpuct = 1.4;
+    double fpu_value = 0.0;
+    bool fpu_relative = false;
+    double fpu_reduction = 0.0;
+};
+inline SearchParams& search_params() {
+    static SearchParams params;
+    return params;
+}
+
 struct SearchResult {
     std::vector<int> best_action_sequence;
     int score = 0;
@@ -51,9 +65,21 @@ struct MCTSNode {
 
     // Q is already from the action chooser's perspective. Each pending visit
     // temporarily contributes a value of -1 to encourage other selections.
-    double get_puct_score(double c_puct = 1.4) const {
+    double get_puct_score() const {
+        const SearchParams& sp = search_params();
+        const double c_puct = sp.cpuct;
         const int effective_visits = visits + pending_visits;
-        const double q = effective_visits ? (total_value - pending_visits) / effective_visits : 0.0;
+        double q;
+        if (effective_visits) {
+            q = (total_value - pending_visits) / effective_visits;
+        } else if (sp.fpu_relative) {
+            // The parent's Q is stored from the side that chose the parent; flip it when
+            // that side is not the one choosing among this node's siblings.
+            const double parent_q = parent->get_q();
+            q = (parent->player_to_move == player_to_move ? parent_q : -parent_q) - sp.fpu_reduction;
+        } else {
+            q = sp.fpu_value;
+        }
         const int parent_visits = parent->visits + parent->pending_visits;
         const double u = c_puct * prior_prob * std::sqrt(parent_visits) / (1.0 + effective_visits);
         return q + u;
