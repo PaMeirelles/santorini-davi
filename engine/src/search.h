@@ -26,6 +26,11 @@ struct SearchParams {
     double fpu_value = 0.0;
     bool fpu_relative = false;
     double fpu_reduction = 0.0;
+    // Hope: exact proofs. solver propagates proven wins/losses through the tree (MCTS-Solver)
+    // and plays the shortest proven win; win_check plays a win available this turn without
+    // searching. Both off reproduces Glub 6.3.0.
+    bool solver = true;
+    bool win_check = true;
 };
 inline SearchParams& search_params() {
     static SearchParams params;
@@ -50,6 +55,10 @@ struct MCTSNode {
     bool is_expanded = false;
     int pending_visits = 0;
     int blocked_children = 0;
+    // Proven result for player_to_move (the side that chose this action): +1 win, -1 loss,
+    // 0 unknown. proof_dist counts the turn changes between this action and the end.
+    int proven = 0;
+    int proof_dist = 0;
 
     MCTSNode(int action, MCTSNode* p, int ptm, double prob)
         : action_idx(action), parent(p), player_to_move(ptm), prior_prob(prob) {}
@@ -59,7 +68,9 @@ struct MCTSNode {
         return total_value / visits;
     }
 
+    // A proven node is never selected again, so it counts as blocked.
     bool is_batch_blocked() const {
+        if (proven) return true;
         return is_expanded ? blocked_children == static_cast<int>(children.size()) : pending_visits > 0;
     }
 
@@ -111,6 +122,93 @@ inline void backpropagate(MCTSNode* node, int leaf_player, double value) {
     }
 }
 
+// Marks a node proven and keeps the ancestors' blocked_children counts in step.
+inline void mark_proven(MCTSNode* node, int outcome, int dist) {
+    const bool was_blocked = node->is_batch_blocked();
+    node->proven = outcome;
+    node->proof_dist = dist;
+    int delta = was_blocked ? 0 : 1;
+    for (MCTSNode* p = node->parent; p && delta; p = p->parent) {
+        const bool p_was_blocked = p->is_batch_blocked();
+        p->blocked_children += delta;
+        delta = static_cast<int>(p->is_batch_blocked()) - static_cast<int>(p_was_blocked);
+    }
+}
+
+// After `node` is proven, prove its ancestors where the children settle the result: any
+// child winning for the side to move wins the position, all children losing loses it.
+inline void propagate_proofs(MCTSNode* node) {
+    for (MCTSNode* p = node->parent; p && !p->proven; p = p->parent) {
+        const int chooser = p->children.front()->player_to_move;
+        int best_win = std::numeric_limits<int>::max();
+        int longest_loss = -1;
+        bool all_lost = true;
+        for (const auto& child : p->children) {
+            if (child->proven > 0) {
+                best_win = std::min(best_win, child->proof_dist);
+            } else if (child->proven < 0) {
+                longest_loss = std::max(longest_loss, child->proof_dist);
+            } else {
+                all_lost = false;
+            }
+        }
+        int outcome;
+        int dist;
+        if (best_win != std::numeric_limits<int>::max()) {
+            outcome = 1;
+            dist = best_win;
+        } else if (all_lost) {
+            outcome = -1;
+            dist = longest_loss;
+        } else {
+            return;
+        }
+        const bool turn_change = p->player_to_move != chooser;
+        mark_proven(p, turn_change ? -outcome : outcome, dist + (turn_change ? 1 : 0));
+    }
+}
+
+// The child to play: the shortest proven win, else the most visited child not proven lost,
+// else (everything lost) the longest proven loss.
+inline MCTSNode* final_child(const MCTSNode* node) {
+    MCTSNode* best = nullptr;
+    auto better = [&](const MCTSNode* c) {
+        if (!best) return true;
+        const int rank_c = c->proven > 0 ? 2 : c->proven == 0 ? 1 : 0;
+        const int rank_b = best->proven > 0 ? 2 : best->proven == 0 ? 1 : 0;
+        if (rank_c != rank_b) return rank_c > rank_b;
+        if (rank_c == 2 && c->proof_dist != best->proof_dist) return c->proof_dist < best->proof_dist;
+        if (rank_c == 0 && c->proof_dist != best->proof_dist) return c->proof_dist > best->proof_dist;
+        return c->visits > best->visits;
+    };
+    for (const auto& child : node->children) {
+        if (better(child.get())) best = child.get();
+    }
+    return best;
+}
+
+// Shortest action sequence that wins within the side to move's current turn, by climbing
+// or by leaving the opponent no legal action. Search depth is bounded by the turn.
+inline bool find_turn_win(const Board& board, int mover, std::vector<int>& path, std::vector<int>& best) {
+    if (!best.empty() && path.size() + 1 >= best.size()) return false;
+    for (int action : board.generate_legal_actions()) {
+        Board next = board;
+        next.make_action(action);
+        path.push_back(action);
+        const bool won = next.get_won()
+            ? next.get_turn() == mover
+            : next.get_turn() != mover && next.generate_legal_actions().empty();
+        if (won) {
+            best = path;
+        } else if (!next.get_won() && next.get_turn() == mover) {
+            find_turn_win(next, mover, path, best);
+        }
+        path.pop_back();
+        if (best.size() == 1) return true;
+    }
+    return !best.empty();
+}
+
 inline void expand(PendingLeaf& leaf, const NNOutput& output) {
     double total_p = 0.0;
     for (int action : leaf.legal_actions) {
@@ -136,14 +234,38 @@ inline SearchResult get_best_move(
     using Clock = std::chrono::steady_clock;
     const auto end_time = Clock::now() + std::chrono::milliseconds(remaining_time_ms / 10);
 
+    const SearchParams& sp = search_params();
+    if (sp.win_check) {
+        std::vector<int> path;
+        std::vector<int> win;
+        if (detail::find_turn_win(board, board.get_turn(), path, win)) {
+            SearchResult result;
+            result.best_action_sequence = win;
+            Board after = board;
+            for (int action : win) after.make_action(action);
+            result.score = after.get_won() ? MATE : MATE - 1;
+            // Like the PV below: finish the turn after a winning move, whose text still
+            // carries a build.
+            while (after.get_turn() == board.get_turn()) {
+                const auto legal = after.generate_legal_actions();
+                if (legal.empty()) break;
+                result.best_action_sequence.push_back(legal[0]);
+                after.make_action(legal[0]);
+            }
+            return result;
+        }
+    }
+
     MCTSNode root(-1, nullptr, board.get_turn(), 1.0);
     long nodes_searched = 0;
+    bool tree_stuck = false;
     std::vector<detail::PendingLeaf> pending;
     pending.reserve(batch_size);
     std::vector<const Board*> batch_boards;
     batch_boards.reserve(batch_size);
 
-    while (Clock::now() < end_time && (!max_iterations_opt || nodes_searched < *max_iterations_opt)) {
+    while (!root.proven && !tree_stuck && Clock::now() < end_time &&
+           (!max_iterations_opt || nodes_searched < *max_iterations_opt)) {
         pending.clear();
         // A subtree with every leaf queued is skipped until the batch returns.
         // Flush early when the tree, clock, or iteration cap cannot fill the batch.
@@ -163,14 +285,25 @@ inline SearchResult get_best_move(
                         best_child = child.get();
                     }
                 }
+                if (!best_child) break;  // cannot happen while the root is unblocked
                 node = best_child;
                 sim_board.make_action(node->action_idx);
+            }
+            if (node->is_expanded) {
+                tree_stuck = pending.empty();
+                break;
             }
 
             auto legal_actions = sim_board.generate_legal_actions();
             if (sim_board.get_won() || legal_actions.empty()) {
-                detail::backpropagate(node, sim_board.get_turn(), sim_board.get_won() ? 1.0 : -1.0);
+                const double v = sim_board.get_won() ? 1.0 : -1.0;
+                detail::backpropagate(node, sim_board.get_turn(), v);
                 ++nodes_searched;
+                if (sp.solver && node != &root) {
+                    const bool same_side = node->player_to_move == sim_board.get_turn();
+                    detail::mark_proven(node, same_side ? static_cast<int>(v) : -static_cast<int>(v), same_side ? 0 : 1);
+                    detail::propagate_proofs(node);
+                }
                 continue;
             }
 
@@ -178,7 +311,7 @@ inline SearchResult get_best_move(
             pending.push_back({node, std::move(sim_board), std::move(legal_actions)});
         }
 
-        if (pending.empty()) continue;
+        if (pending.empty()) continue;  // also when a proof just ended the search
         batch_boards.clear();
         for (const auto& leaf : pending) {
             batch_boards.push_back(&leaf.board);
@@ -198,15 +331,10 @@ inline SearchResult get_best_move(
     result.nodes = nodes_searched;
 
     if (!root.children.empty()) {
-        MCTSNode* root_best = nullptr;
-        int max_visits = -1;
-        for (const auto& child : root.children) {
-            if (child->visits > max_visits) {
-                max_visits = child->visits;
-                root_best = child.get();
-            }
-        }
-        if (root_best) {
+        MCTSNode* root_best = detail::final_child(&root);
+        if (root.proven) {
+            result.score = root.proven * (MATE - root.proof_dist);
+        } else if (root_best) {
             double q = root_best->get_q();
             if (root_best->player_to_move != root.player_to_move) {
                 q = -q;
@@ -223,13 +351,7 @@ inline SearchResult get_best_move(
             MCTSNode* best_child = nullptr;
 
             if (curr && curr->is_expanded && !curr->children.empty()) {
-                int max_child_visits = -1;
-                for (const auto& child : curr->children) {
-                    if (child->visits > max_child_visits) {
-                        max_child_visits = child->visits;
-                        best_child = child.get();
-                    }
-                }
+                best_child = detail::final_child(curr);
             }
 
             if (best_child) {

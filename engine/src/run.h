@@ -94,7 +94,7 @@ public:
                 std::cout << "bestmove " << bestmove_str << std::endl;
 
             } else if (command == "setoption") {
-                // setoption name <cpuct|fpu_value|fpu_relative|fpu_reduction> value <v>
+                // setoption name <cpuct|fpu_value|fpu_relative|fpu_reduction|solver|win_check> value <v>
                 std::string word, name, value;
                 ss >> word >> name >> word >> value;
                 SearchParams& sp = search_params();
@@ -103,6 +103,8 @@ public:
                     else if (name == "fpu_value") sp.fpu_value = std::stod(value);
                     else if (name == "fpu_relative") sp.fpu_relative = std::stoi(value) != 0;
                     else if (name == "fpu_reduction") sp.fpu_reduction = std::stod(value);
+                    else if (name == "solver") sp.solver = std::stoi(value) != 0;
+                    else if (name == "win_check") sp.win_check = std::stoi(value) != 0;
                     else std::cerr << "Unknown option: " << name << std::endl;
                 } catch (const std::exception&) {
                     std::cerr << "Bad value for " << name << ": " << value << std::endl;
