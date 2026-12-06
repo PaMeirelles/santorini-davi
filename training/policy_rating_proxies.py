@@ -8,6 +8,7 @@ EXACT = {
     "Paladini_9.2_Prophet_v2": ("Paladini_9.2.4_Prophet", "Prophet 9.2.4 build manifest former_names"),
     "Paladini_16.0.0_Gambit_wc0": ("Paladini_15.0.1_Kimura", "Gambit evaluator at lambda 0 is Kimura"),
     "Paladini_16.0.0_Gambit_wc0.15": ("Paladini_16.0.0_Gambit", "Released Gambit default lambda is 0.15"),
+    "Paladini_17.0.0_Fury_m0": ("Paladini_16.0.0_Gambit", "Fury release commit ce7af24 establishes that multiplier 0 reproduces Gambit"),
     "Paladini_17.0.0_Fury_m200p1.15": ("Paladini_17.0.0_Fury", "Released Fury defaults to 200 and 1.15"),
     "Paladini_13.0.4_Dusk": ("Paladini_13.0.0_Dusk", "Dusk node-budget build manifest baseline"),
     "Paladini_12.0.1_Spires_A100": ("Paladini_12.0.1_Spires", "Archived name for the released aspiration-half-width 100 configuration"),
