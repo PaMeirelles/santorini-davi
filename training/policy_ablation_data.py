@@ -1,5 +1,5 @@
 """Prepare the frozen Glub/Neptune corpus for the Bis policy experiment."""
-import csv
+from collections import Counter, defaultdict
 from hashlib import file_digest
 import json
 from pathlib import Path
@@ -15,7 +15,7 @@ RECORD = np.dtype([("position", "u1", (54,)), ("key", "S54"), ("phase", "u1"),
 CONTEXT = np.dtype([("active_worker", "i1"), ("movement_origin", "i1"),
                     ("previous_build", "i1"), ("prometheus_prebuilt", "u1")])
 ROW = np.dtype(RECORD.descr + [("turn_context", CONTEXT)])
-WEIGHT_CENTER = 1750.0
+GOD_CODES = "0123456789AH"
 WEIGHT_SPAN = 1000.0
 WEIGHT_MIN, WEIGHT_MAX = 0.5, 1.5
 
@@ -46,21 +46,26 @@ def canonical_engine(name):
     return re.sub(r"(?<=Paladini_)12(?=\.[\d.]+_Blitz(?:\b|_))", "11", name)
 
 
-def engine_weights(ratings_path):
-    with ratings_path.open(encoding="utf-8", newline="") as stream:
-        ratings = {}
-        for row in csv.DictReader(stream):
-            if row["engine_average_elo"] and row["rated_gods"] == "10":
-                name = canonical_engine(row["engine"])
-                elo = float(row["engine_average_elo"])
-                if not np.isfinite(elo) or (name in ratings and ratings[name] != elo):
-                    raise ValueError(f"Inconsistent Elo for {name}")
-                ratings[name] = elo
-    if not ratings:
-        raise ValueError("No finite published engine-average Elo values")
-    return {name: float(np.clip(1 + (elo - WEIGHT_CENTER) / WEIGHT_SPAN, WEIGHT_MIN, WEIGHT_MAX))
-            for name, elo in ratings.items()}
-
+def ladder_weights(ladder_path):
+    ladder = read_json(ladder_path)
+    scores = {}
+    by_god = defaultdict(list)
+    for row in ladder["aspects"]:
+        if row["status"] != "rated" or row["elo"] is None:
+            continue
+        engine = canonical_engine(row["engine"])
+        god = GOD_CODES[row["god_id"]]
+        elo = float(row["elo"])
+        if not np.isfinite(elo) or ((engine, god) in scores and scores[engine, god] != elo):
+            raise ValueError(f"Inconsistent Elo for {engine}, {row['god']}")
+        scores[engine, god] = elo
+        by_god[god].append(elo)
+    if set(by_god) != set(GOD_CODES):
+        raise ValueError("Expected a ladder with rated aspects for all twelve gods")
+    centers = {god: float(np.median(values)) for god, values in by_god.items()}
+    weights = {(engine, god): float(np.clip(1 + (elo - centers[god]) / WEIGHT_SPAN, WEIGHT_MIN, WEIGHT_MAX))
+               for (engine, god), elo in scores.items()}
+    return weights, centers
 
 def pairs_from_postgres(ids, mediator):
     from dotenv import dotenv_values
@@ -84,7 +89,7 @@ def pairs_from_postgres(ids, mediator):
     return pairs
 
 
-def old_pairs(corpus, folder):
+def old_pairs(corpus):
     source = np.memmap(corpus / "samples.bin", dtype=RECORD, mode="r")
     with (corpus / "accepted-games.jsonl").open(encoding="utf-8") as stream:
         end = 0
@@ -95,9 +100,9 @@ def old_pairs(corpus, folder):
                 raise ValueError("Original Glub row offsets are not contiguous")
             end = start + count
             if count:
-                yield int(source["game"][start]), game["engines"]
+                yield int(source["game"][start]), game["engines"], game["position"][51:53]
         if end != len(source):
-            raise ValueError(f"Original Glub replay metadata is incomplete in {folder}")
+            raise ValueError(f"Original Glub replay metadata is incomplete in {corpus}")
 
 
 def new_pairs(scratch, mediator):
@@ -117,19 +122,28 @@ def new_pairs(scratch, mediator):
             pair = row["gray"], row["blue"]
         else:
             pair = db_pairs[row["match_id"]]
-        yield index, pair
+        yield index, pair, row["position"][51:53]
+
+
+def fresh_pairs(directory, digest):
+    with checked(directory / "games.jsonl", digest).open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            yield row["game"], row["engines"], row["position"][51:53]
 
 
 def lookup_table(pairs, ratings):
-    by_game = dict(pairs)
+    by_game = {game: (engines, gods) for game, engines, gods in pairs}
     weights = np.full((max(by_game) + 1, 2), np.nan, dtype=np.float32)
-    rated = np.zeros(weights.shape, dtype=bool)
-    for game_id, engines in by_game.items():
-        names = [canonical_engine(engine) for engine in engines]
-        weights[game_id] = [ratings.get(engine, 1.0) for engine in names]
-        rated[game_id] = [engine in ratings for engine in names]
-    return weights, rated
-
+    missing = {}
+    for game_id, (engines, gods) in by_game.items():
+        for side, (name, god) in enumerate(zip(engines, gods, strict=True)):
+            key = canonical_engine(name), god
+            weight = ratings.get(key)
+            weights[game_id, side] = weight if weight is not None else 1.0
+            if weight is None:
+                missing[game_id * 2 + side] = key
+    return weights, missing
 
 def exclude_validation(train, keys):
     keep = np.empty(len(train), dtype=bool)
@@ -141,46 +155,55 @@ def exclude_validation(train, keys):
     return np.flatnonzero(keep)
 
 
-def raw_weights(rows, tables):
-    weights, rated = tables
-    game = rows["game"]
-    side = (rows["position"][:, 50] == ord("1")).astype(np.intp)
-    selected = weights[game, side]
-    if not np.isfinite(selected).all():
-        raise ValueError("Training rows could not be matched to their replay participants")
-    return selected, rated[game, side]
-
-
-def training_split(old, new, validation, output, ratings, pairs):
-    keys = np.unique(validation["key"])
-    counts = []
-    all_weights, rated_count, segments = [], 0, []
-    for rows, game_pairs in zip((old, new), pairs, strict=True):
+def training_split(train, validation, output, ratings, pairs):
+    keys = np.unique(np.concatenate([rows["key"] for rows in validation]))
+    counts, all_weights, segments = [], [], []
+    missing_aspects = Counter()
+    for rows, game_pairs in zip(train, pairs, strict=True):
         keep = exclude_validation(rows[::8], keys)
-        tables = lookup_table(game_pairs, ratings)
+        table, missing = lookup_table(game_pairs, ratings)
         selected = np.empty(len(keep), dtype=np.float32)
+        side_counts = np.zeros(table.size, dtype=np.int64)
         for begin in range(0, len(keep), 100_000):
-            block_indices = keep[begin:begin + 100_000]
-            values, rated = raw_weights(rows[8 * block_indices], tables)
+            block = rows[8 * keep[begin:begin + 100_000]]
+            sides = block["position"][:, 50] == ord("1")
+            participants = block["game"] * 2 + sides
+            values = table.ravel()[participants]
+            if not np.isfinite(values).all():
+                raise ValueError("Training rows could not be matched to their replay participants")
             selected[begin:begin + len(values)] = values
-            rated_count += int(rated.sum())
+            side_counts += np.bincount(participants, minlength=table.size)
+        for i, key in missing.items():
+            missing_aspects[key] += int(side_counts[i])
         counts.append({"before_purge": len(rows) // 8, "after_purge": len(keep)})
         all_weights.append(selected)
-        segments.append((rows, keep))
+        segments.append(keep)
     policy_weights = np.concatenate(all_weights)
     raw_mean = float(np.mean(policy_weights, dtype=np.float64))
     policy_weights /= raw_mean
+    if np.ptp(policy_weights) == 0:
+        raise ValueError("The ladder did not produce any weight variation")
 
-    # Store the eight verified views together in the source arrays. The compact index
-    # maps each row back to its group, so every epoch can pick a different view.
-    old_keep, new_keep = (keep for _, keep in segments)
-    np.savez(output / "split.npz", old=old_keep, new=new_keep, weights=policy_weights)
+    np.savez(output / "split.npz", weights=policy_weights,
+             **{f"segment_{i}": keep for i, keep in enumerate(segments)})
+    rated_engines = {engine for engine, _ in ratings}
+    missing_by_engine = Counter()
+    for (engine, _), count in missing_aspects.items():
+        if count and engine not in rated_engines:
+            missing_by_engine[engine] += count
+    total_unrated = sum(missing_aspects.values())
+    write_json(output / "rating-coverage.json", {
+        "train_policy_rows": len(policy_weights), "unrated_aspect_rows": total_unrated,
+        "engines_with_no_rated_aspects": dict(missing_by_engine.most_common()),
+        "missing_aspects": [{"engine": e, "god_code": g, "rows": n}
+                            for (e, g), n in missing_aspects.most_common() if n],
+    })
     return {
         "rows": len(policy_weights), "segments": counts,
-        "validation_rows": len(validation), "validation_d4_classes": len(keys),
+        "validation_rows": sum(map(len, validation)), "validation_d4_classes": len(keys),
         "train_validation_d4_overlap": 0,
-        "rated_policy_row_fraction": rated_count / len(policy_weights),
-        "weight_center_elo": WEIGHT_CENTER, "weight_span_elo": WEIGHT_SPAN,
+        "rated_policy_row_fraction": 1 - total_unrated / len(policy_weights),
+        "weight_span_elo": WEIGHT_SPAN,
         "weight_clip_before_normalization": [WEIGHT_MIN, WEIGHT_MAX],
         "unrated_weight_before_normalization": 1.0,
         "weight_normalizer": raw_mean, "weight_range": [float(policy_weights.min()), float(policy_weights.max())],
@@ -188,8 +211,7 @@ def training_split(old, new, validation, output, ratings, pairs):
                                            / (len(policy_weights) * np.dot(policy_weights, policy_weights))),
     }
 
-
-def load_rows(old_glub, scratch, verify=False):
+def load_rows(old_glub, scratch, fresh, verify=False):
     old_run = old_glub / "data/glub-61-run"
     old_manifest = read_json(old_run / "prepared-data.json")
     scratch_rows = scratch / "data/scratch-rows"
@@ -200,23 +222,27 @@ def load_rows(old_glub, scratch, verify=False):
         scratch_rows / "train.npy": recent_files["train.npy"],
         scratch_rows / "validation.npy": recent_files["validation.npy"],
     }
-    old_rows, new_train, new_val = [
+    fresh_manifest = read_json(fresh / "manifest.json")
+    inputs.update({fresh / name: fresh_manifest["files"][name] for name in ("train.npy", "validation.npy")})
+    old_rows, new_train, new_val, fresh_train, fresh_val = [
         np.load(checked(path, expected) if verify else path, mmap_mode="r")
         for path, expected in inputs.items()
     ]
     n_old_train = old_manifest["recipe"]["train_examples_per_epoch"]
-    old_train, old_val = old_rows[:n_old_train], old_rows[n_old_train:]
-    if (any(rows.dtype != ROW for rows in (old_rows, new_train, new_val))
-            or len(old_val) != old_manifest["recipe"]["validation_samples"]
+    train = old_rows[:n_old_train], new_train, fresh_train
+    val = old_rows[n_old_train:], new_val, fresh_val
+    if (any(rows.dtype != ROW for rows in (*train, *val))
+            or tuple(map(len, val)) != (old_manifest["recipe"]["validation_samples"],
+                                       recent_manifest["validation_rows"], fresh_manifest["validation_rows"])
             or len(new_train) != recent_manifest["train_views"]
-            or len(new_val) != recent_manifest["validation_rows"]
-            or len(old_train) % 8 or len(new_train) % 8):
-        raise ValueError("Unexpected frozen Glub/Neptune array layout")
-    return old_train, new_train, old_val, new_val, {str(path): digest for path, digest in inputs.items()}
+            or len(fresh_train) != fresh_manifest["train_views"]
+            or any(len(rows) % 8 for rows in train)):
+        raise ValueError("Unexpected prepared array layout")
+    return train, val, {str(path): digest for path, digest in inputs.items()}
 
 
-def prepare(old_glub, scratch, mediator, ratings_path, output, source_commit):
-    old, new, old_val, new_val, hashes = load_rows(old_glub, scratch, verify=True)
+def prepare(old_glub, scratch, fresh, mediator, ratings_path, output, source_commit):
+    train, val, hashes = load_rows(old_glub, scratch, fresh, verify=True)
     corpus = old_glub / "data/glub-61-corpus"
     context = read_json(old_glub / "data/glub-61-context/dataset.json")
     for name in ("samples.bin", "accepted-games.jsonl"):
@@ -224,13 +250,15 @@ def prepare(old_glub, scratch, mediator, ratings_path, output, source_commit):
         hashes[str(path)] = context["source_sha256"][name]
         checked(path, hashes[str(path)])
     ratings_sha = sha256(ratings_path)
-    ratings = engine_weights(ratings_path)
-    validation = np.concatenate((old_val, new_val))
-    summary = training_split(old, new, validation, output, ratings,
-                             (old_pairs(corpus, old_glub), new_pairs(scratch, mediator)))
+    ratings, centers = ladder_weights(ratings_path)
+    fresh_manifest = read_json(fresh / "manifest.json")
+    pairs = (old_pairs(corpus), new_pairs(scratch, mediator), fresh_pairs(fresh, fresh_manifest["files"]["games.jsonl"]))
+    summary = training_split(train, val, output, ratings, pairs)
     manifest = {
-        **summary, "source_commit": source_commit,
-        "inputs_sha256": hashes, "ratings_csv": str(ratings_path), "ratings_sha256": ratings_sha,
+        **summary, "source_commit": source_commit, "fresh_replay_manifest": fresh_manifest,
+        "inputs_sha256": hashes, "ladder": str(ratings_path), "ladder_sha256": ratings_sha,
+        "god_median_elo": centers,
+        "weight_basis": "Mover's own aspect Elo minus median rated Elo for the same god",
         "split_sha256": sha256(output / "split.npz"),
     }
     write_json(output / "data-manifest.json", manifest)

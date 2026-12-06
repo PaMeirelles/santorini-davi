@@ -116,12 +116,10 @@ def train_batch(model, optimizer, x, value_target, policy_target, weights):
 
 
 def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget, run, device):
-    old, new = arrays
-    old_keep, new_keep = index
-    boundary = len(old_keep)
+    boundaries = np.cumsum([0, *(len(keep) for keep in index)])
     rng = np.random.default_rng(SEED + epoch)
     order = rng.permutation(len(weights))[:budget]
-    # Cycle through eight orientations per row without multiplying the epoch's work.
+    # Draw one of the eight orientations without multiplying the epoch's work.
     orientations = (rng.integers(0, 8, size=len(weights), dtype=np.uint8) + epoch - 1) % 8
     d4 = orientations[order]
     torch.cuda.manual_seed(SEED + epoch)
@@ -132,10 +130,11 @@ def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget
     for batch, begin in enumerate(range(0, len(order), BATCH), 1):
         ids = order[begin:begin + BATCH]
         view = d4[begin:begin + BATCH]
-        in_old = ids < boundary
-        rows = np.empty(len(ids), dtype=old.dtype)
-        rows[in_old] = old[8 * old_keep[ids[in_old]] + view[in_old]]
-        rows[~in_old] = new[8 * new_keep[ids[~in_old] - boundary] + view[~in_old]]
+        rows = np.empty(len(ids), dtype=arrays[0].dtype)
+        for part, (source, keep) in enumerate(zip(arrays, index, strict=True)):
+            start, stop = boundaries[part:part + 2]
+            within = (ids >= start) & (ids < stop)
+            rows[within] = source[8 * keep[ids[within] - start] + view[within]]
         x, yv, yp = tensorize(rows, device)
         w = torch.from_numpy(weights[ids]).to(device) if variant.weighted else None
         losses = train_batch(model, optimizer, x, yv, yp, w)
@@ -210,11 +209,11 @@ def export(run, variant, best, validation, device):
 
 
 def run_training(args, data_dir, run, manifest):
-    old, new, old_val, new_val, _ = load_rows(args.old_glub, args.scratch)
+    train, val, _ = load_rows(args.old_glub, args.scratch, data_dir / "replays")
     with np.load(checked(data_dir / "split.npz", manifest["split_sha256"])) as split:
-        index = split["old"], split["new"]
+        index = tuple(split[f"segment_{i}"] for i in range(len(train)))
         weights = split["weights"]
-    validation = np.concatenate((old_val, new_val))
+    validation = np.concatenate(val)
     if args.validation_rows:
         keep = np.random.default_rng(SEED).choice(len(validation), args.validation_rows, replace=False)
         validation = validation[np.sort(keep)]
@@ -260,7 +259,7 @@ def run_training(args, data_dir, run, manifest):
             if state["completed"] >= epoch:
                 continue
             started = time.monotonic()
-            losses = train_epoch(model, optimizer, variant, (old, new), index, weights, epoch, budget, run, device)
+            losses = train_epoch(model, optimizer, variant, train, index, weights, epoch, budget, run, device)
             metrics = evaluate(model, validation, device)
             record = {"epoch": epoch, "validation": metrics, **losses, "seconds": time.monotonic() - started}
             if not state["best"] or metrics["all"]["combined_loss"] < state["best"]["validation"]["all"]["combined_loss"]:
@@ -303,7 +302,8 @@ def main():
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     try:
         if args.action == "prepare":
-            manifest = prepare(args.old_glub, args.scratch, MEDIATOR, args.ratings.resolve(), directory, args.commit)
+            manifest = prepare(args.old_glub, args.scratch, directory / "replays", MEDIATOR,
+                               args.ratings.resolve(), directory, args.commit)
             event(run, "data_prepared", **manifest)
         else:
             manifest = read_json(directory / "data-manifest.json")
