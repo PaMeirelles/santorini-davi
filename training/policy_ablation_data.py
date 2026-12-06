@@ -7,6 +7,8 @@ import re
 
 import numpy as np
 
+from policy_rating_proxies import rating_proxy
+
 
 # Compatible with the frozen Glub 6.1 and Neptune 7.2 prepared arrays.
 RECORD = np.dtype([("position", "u1", (54,)), ("key", "S54"), ("phase", "u1"),
@@ -135,15 +137,23 @@ def fresh_pairs(directory, digest):
 def lookup_table(pairs, ratings):
     by_game = {game: (engines, gods) for game, engines, gods in pairs}
     weights = np.full((max(by_game) + 1, 2), np.nan, dtype=np.float32)
-    missing = {}
+    missing, proxied = {}, {}
+    resolved = {}
     for game_id, (engines, gods) in by_game.items():
         for side, (name, god) in enumerate(zip(engines, gods, strict=True)):
             key = canonical_engine(name), god
             weight = ratings.get(key)
-            weights[game_id, side] = weight if weight is not None else 1.0
             if weight is None:
-                missing[game_id * 2 + side] = key
-    return weights, missing
+                if key not in resolved:
+                    resolved[key] = rating_proxy(*key, ratings)
+                proxy = resolved[key]
+                if proxy is None:
+                    missing[game_id * 2 + side] = key
+                else:
+                    weight = ratings[proxy[0], god]
+                    proxied[game_id * 2 + side] = (*key, *proxy)
+            weights[game_id, side] = weight if weight is not None else 1.0
+    return weights, missing, proxied
 
 def exclude_validation(train, keys):
     keep = np.empty(len(train), dtype=bool)
@@ -158,10 +168,10 @@ def exclude_validation(train, keys):
 def training_split(train, validation, output, ratings, pairs):
     keys = np.unique(np.concatenate([rows["key"] for rows in validation]))
     counts, all_weights, segments = [], [], []
-    missing_aspects = Counter()
+    missing_aspects, proxy_aspects = Counter(), Counter()
     for rows, game_pairs in zip(train, pairs, strict=True):
         keep = exclude_validation(rows[::8], keys)
-        table, missing = lookup_table(game_pairs, ratings)
+        table, missing, proxied = lookup_table(game_pairs, ratings)
         selected = np.empty(len(keep), dtype=np.float32)
         side_counts = np.zeros(table.size, dtype=np.int64)
         for begin in range(0, len(keep), 100_000):
@@ -175,6 +185,8 @@ def training_split(train, validation, output, ratings, pairs):
             side_counts += np.bincount(participants, minlength=table.size)
         for i, key in missing.items():
             missing_aspects[key] += int(side_counts[i])
+        for i, key in proxied.items():
+            proxy_aspects[key] += int(side_counts[i])
         counts.append({"before_purge": len(rows) // 8, "after_purge": len(keep)})
         all_weights.append(selected)
         segments.append(keep)
@@ -192,6 +204,12 @@ def training_split(train, validation, output, ratings, pairs):
         if count and engine not in rated_engines:
             missing_by_engine[engine] += count
     total_unrated = sum(missing_aspects.values())
+    total_proxied = sum(proxy_aspects.values())
+    write_json(output / "rating-proxies.json", {
+        "policy_rows_with_proxy": total_proxied,
+        "mappings": [{"engine": e, "god_code": g, "counterpart": p, "basis": b, "rows": n}
+                     for (e, g, p, b), n in proxy_aspects.most_common() if n],
+    })
     write_json(output / "rating-coverage.json", {
         "train_policy_rows": len(policy_weights), "unrated_aspect_rows": total_unrated,
         "engines_with_no_rated_aspects": dict(missing_by_engine.most_common()),
@@ -202,6 +220,8 @@ def training_split(train, validation, output, ratings, pairs):
         "rows": len(policy_weights), "segments": counts,
         "validation_rows": sum(map(len, validation)), "validation_d4_classes": len(keys),
         "train_validation_d4_overlap": 0,
+        "direct_rating_policy_row_fraction": 1 - (total_unrated + total_proxied) / len(policy_weights),
+        "proxy_rating_policy_row_fraction": total_proxied / len(policy_weights),
         "rated_policy_row_fraction": 1 - total_unrated / len(policy_weights),
         "weight_span_elo": WEIGHT_SPAN,
         "weight_clip_before_normalization": [WEIGHT_MIN, WEIGHT_MAX],
@@ -258,7 +278,8 @@ def prepare(old_glub, scratch, fresh, mediator, ratings_path, output, source_com
         **summary, "source_commit": source_commit, "fresh_replay_manifest": fresh_manifest,
         "inputs_sha256": hashes, "ladder": str(ratings_path), "ladder_sha256": ratings_sha,
         "god_median_elo": centers,
-        "weight_basis": "Mover's own aspect Elo minus median rated Elo for the same god",
+        "weight_basis": "Mover or closest counterpart's aspect Elo minus median rated Elo for the same god",
+        "proxy_map_sha256": sha256(output / "rating-proxies.json"),
         "split_sha256": sha256(output / "split.npz"),
     }
     write_json(output / "data-manifest.json", manifest)
