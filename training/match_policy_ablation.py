@@ -120,7 +120,11 @@ def package(run):
             checked(dest, digest)
         build = {**result, "binary_source_commit": BIS_SEARCH_COMMIT, "training_source_commit": recipe["source_commit"],
                  "executable_sha256": base["sha256"], "executable": str(target),
-                 "training_recipe_sha256": sha256(run / "run-manifest.json")}
+                 "training_recipe_sha256": sha256(run / "run-manifest.json"),
+                 "training_provenance_sha256": {
+                     key: sha256(run / key) for key in ("reused-controls.json", "packed-continuation.json")
+                     if (run / key).exists()
+                 }}
         write_json(folder / "build.json", build)
         entries[name] = record
         builds.append(build)

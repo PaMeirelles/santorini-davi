@@ -14,6 +14,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from compact_policy_rows import COMPACT, oriented
 from network import SantoriniZeroNet
 from paths import MEDIATOR, REPO
 from policy_ablation_data import checked, load_rows, prepare, read_json, sha256, write_json
@@ -115,7 +116,7 @@ def train_batch(model, optimizer, x, value_target, policy_target, weights):
     return value_loss.detach(), policy_loss.detach(), policy_ce.detach().mean()
 
 
-def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget, run, device):
+def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget, run, device, packed):
     boundaries = np.cumsum([0, *(len(keep) for keep in index)])
     rng = np.random.default_rng(SEED + epoch)
     order = rng.permutation(len(weights))[:budget]
@@ -130,11 +131,14 @@ def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget
     for batch, begin in enumerate(range(0, len(order), BATCH), 1):
         ids = order[begin:begin + BATCH]
         view = d4[begin:begin + BATCH]
-        rows = np.empty(len(ids), dtype=arrays[0].dtype)
-        for part, (source, keep) in enumerate(zip(arrays, index, strict=True)):
-            start, stop = boundaries[part:part + 2]
-            within = (ids >= start) & (ids < stop)
-            rows[within] = source[8 * keep[ids[within] - start] + view[within]]
+        if packed is None:
+            rows = np.empty(len(ids), dtype=arrays[0].dtype)
+            for part, (source, keep) in enumerate(zip(arrays, index, strict=True)):
+                start, stop = boundaries[part:part + 2]
+                within = (ids >= start) & (ids < stop)
+                rows[within] = source[8 * keep[ids[within] - start] + view[within]]
+        else:
+            rows = oriented(packed[ids], view)
         x, yv, yp = tensorize(rows, device)
         w = torch.from_numpy(weights[ids]).to(device) if variant.weighted else None
         losses = train_batch(model, optimizer, x, yv, yp, w)
@@ -213,6 +217,14 @@ def run_training(args, data_dir, run, manifest):
     with np.load(checked(data_dir / "split.npz", manifest["split_sha256"])) as split:
         index = tuple(split[f"segment_{i}"] for i in range(len(train)))
         weights = split["weights"]
+    packed, packed_meta = None, None
+    if args.packed_rows:
+        packed_meta = read_json(data_dir / "compact-rows.json")
+        if packed_meta["split_sha256"] != manifest["split_sha256"]:
+            raise ValueError("Compact rows were prepared from a different training split")
+        packed = np.load(checked(data_dir / "compact-rows.npy", packed_meta["sha256"]))
+        if packed.dtype != COMPACT or len(packed) != len(weights):
+            raise ValueError("Unexpected compact training array layout")
     validation = np.concatenate(val)
     if args.validation_rows:
         keep = np.random.default_rng(SEED).choice(len(validation), args.validation_rows, replace=False)
@@ -234,9 +246,21 @@ def run_training(args, data_dir, run, manifest):
         "variants": [vars(v) for v in VARIANTS],
     }
     recipe_path = run / "run-manifest.json"
-    if recipe_path.exists() and read_json(recipe_path) != recipe:
-        raise ValueError("Run directory already uses a different experiment recipe")
-    write_json(recipe_path, recipe)
+    if recipe_path.exists():
+        existing = read_json(recipe_path)
+        if args.continue_source and packed_meta:
+            expected = recipe | {"source_commit": args.continue_source}
+            if existing != expected:
+                raise ValueError("The continuation must preserve the original experiment recipe")
+            write_json(run / "packed-continuation.json", {
+                "original_source_commit": args.continue_source, "continuation_source_commit": args.commit,
+                "compact_data": packed_meta,
+            })
+            recipe = existing
+        elif existing != recipe:
+            raise ValueError("Run directory already uses a different experiment recipe")
+    else:
+        write_json(recipe_path, recipe)
     states = {}
     random.seed(SEED)
     for variant in VARIANTS:
@@ -259,7 +283,7 @@ def run_training(args, data_dir, run, manifest):
             if state["completed"] >= epoch:
                 continue
             started = time.monotonic()
-            losses = train_epoch(model, optimizer, variant, train, index, weights, epoch, budget, run, device)
+            losses = train_epoch(model, optimizer, variant, train, index, weights, epoch, budget, run, device, packed)
             metrics = evaluate(model, validation, device)
             record = {"epoch": epoch, "validation": metrics, **losses, "seconds": time.monotonic() - started}
             if not state["best"] or metrics["all"]["combined_loss"] < state["best"]["validation"]["all"]["combined_loss"]:
@@ -285,6 +309,8 @@ def main():
     parser.add_argument("--rows", type=int)
     parser.add_argument("--validation-rows", type=int)
     parser.add_argument("--run-name", default="training")
+    parser.add_argument("--packed-rows", action="store_true")
+    parser.add_argument("--continue-source")
     args = parser.parse_args()
     if any(value is not None and value <= 0 for value in (args.epochs, args.rows, args.validation_rows)):
         parser.error("The budget and epoch count must be positive")
