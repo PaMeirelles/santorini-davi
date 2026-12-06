@@ -78,13 +78,17 @@ def make_positions(args):
 
 
 def package(run):
-    results = read_json(run / "results.json")
+    results = read_json(run / "elite-results.json")
+    panel = read_json(run / "elite-panel.json")
+    panel_hash = sha256(run / "elite-panel.json")
     recipe = read_json(run / "run-manifest.json")
     data_manifest = run.parent / "data-manifest.json"
     checked(data_manifest, recipe["data_manifest_sha256"])
     data = read_json(data_manifest)
     if (len(results) != 4 or len({result["engine"] for result in results}) != 4
-            or any(result["validation"]["all"]["rows"] != data["validation_rows"] for result in results)
+            or any(result["validation"]["elite"]["rows"] != panel["rows"]
+                   or result["checkpoint_epoch"] != recipe["epochs"]
+                   or result["elite_panel_sha256"] != panel_hash for result in results)
             or recipe["train_rows_per_epoch"] != data["rows"]):
         raise ValueError("Expected four models trained and validated on the full shared corpus")
     registry_path = MEDIATOR / "engines/registry.json"
@@ -106,7 +110,7 @@ def package(run):
         previous = registry["engines"].get(name)
         if previous is not None and previous != record:
             raise ValueError(f"{name} already identifies a different build")
-        model_source = checked(run / result["variant"] / model.name, model_hash)
+        model_source = checked(run / "elite-models" / result["variant"] / model.name, model_hash)
         folder.mkdir(parents=True, exist_ok=True)
         for source_file, dest, digest in ((executable, target, base["sha256"]), (model_source, model, model_hash)):
             if not dest.exists():
@@ -170,7 +174,7 @@ def summarize(run, names, expected_starts):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("positions", "match"))
+    parser.add_argument("action", choices=("positions", "elite-panel", "match"))
     parser.add_argument("run", type=Path)
     parser.add_argument("--old-glub", type=Path, default=REPO.parent / "santorini-davi-glub-61")
     parser.add_argument("--scratch", type=Path, default=REPO.parent / "santorini-davi-explore")
@@ -182,6 +186,15 @@ def main():
     if args.action == "positions":
         make_positions(args)
         return
+    from evaluate_policy_elite import compare_elite, elite_panel
+
+    if args.action == "elite-panel":
+        _, panel = elite_panel(args.run, args.old_glub, args.scratch)
+        print(json.dumps(panel, indent=2), flush=True)
+        return
+    print("Evaluating each final-epoch model on the elite holdout", flush=True)
+    results = compare_elite(args.run, args.old_glub, args.scratch)
+    print(json.dumps(results, indent=2), flush=True)
     starts = args.run / "match-positions.txt"
     position_manifest = read_json(args.run / "match-positions.json")
     checked(starts, position_manifest["positions_sha256"])
