@@ -72,13 +72,28 @@ def compare_elite(run, old_glub, scratch):
     if recipe["data_manifest_sha256"] != panel["data_manifest_sha256"]:
         raise ValueError("Elite validation panel and the trained models use different data")
     epoch = recipe["epochs"]
+    panel_hash = sha256(run / "elite-panel.json")
+    checkpoints = {v.name: run / v.name / "last.pth" for v in VARIANTS}
+    checkpoint_hashes = {name: sha256(path) for name, path in checkpoints.items()}
+    result_path = run / "elite-results.json"
+    if result_path.exists():
+        cached = read_json(result_path)
+        if (len(cached) != len(VARIANTS) or any(
+                row["variant"] != variant.name or row["checkpoint_epoch"] != epoch
+                or row["checkpoint_sha256"] != checkpoint_hashes[variant.name]
+                or row["elite_panel_sha256"] != panel_hash
+                for row, variant in zip(cached, VARIANTS, strict=True))):
+            raise ValueError("Cached elite results are from another panel or checkpoint")
+        for row in cached:
+            checked(run / "elite-models" / row["variant"] / "santorini_evaluator.pt", row["torchscript_sha256"])
+        return cached
     device = torch.device("cuda")
     torch.set_num_threads(4)
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     results = []
     for variant in VARIANTS:
-        checkpoint = run / variant.name / "last.pth"
+        checkpoint = checkpoints[variant.name]
         state = torch.load(checkpoint, map_location="cpu", weights_only=True)
         if state["completed"] != epoch:
             raise ValueError(f"{variant.name} is missing its epoch {epoch} checkpoint")
@@ -91,8 +106,8 @@ def compare_elite(run, old_glub, scratch):
                           {"epoch": epoch, "weights": state["model"], "validation": {"elite": losses}},
                           rows, device)
         artifact.pop("best_epoch")
-        artifact.update(checkpoint_epoch=epoch, checkpoint_sha256=sha256(checkpoint),
-                        elite_panel_sha256=sha256(run / "elite-panel.json"))
+        artifact.update(checkpoint_epoch=epoch, checkpoint_sha256=checkpoint_hashes[variant.name],
+                        elite_panel_sha256=panel_hash)
         results.append(artifact)
-    write_json(run / "elite-results.json", results)
+    write_json(result_path, results)
     return results
