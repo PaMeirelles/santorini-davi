@@ -102,7 +102,7 @@ def run_training(args, run):
     if packed.dtype != COMPACT or len(packed) != len(deviation):
         raise ValueError("Unexpected compact training array layout")
     validation = np.concatenate(val)
-    validation_deviation = validation_deviations(val, offsets["ladder"])
+    validation_deviation = validation_deviations(val, checked(Path(offsets["ladder"]), offsets["ladder_sha256"]))
     if args.validation_rows:
         keep = np.sort(np.random.default_rng(SEED).choice(len(validation), args.validation_rows, replace=False))
         validation, validation_deviation = validation[keep], validation_deviation[keep]
