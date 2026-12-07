@@ -37,16 +37,18 @@ def main():
     device = torch.device("cuda")
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
-    networks = [("Davi_8.1.1_Bis", "none", BIS_VARIANTS[1], FROZEN / "training" / "small" / "last.pth"),
-                ("Davi_8.1.3_Bis", "linear, Dec 5 ladder", BIS_VARIANTS[3], FROZEN / "training" / "small-elo" / "last.pth")]
-    networks += [(v.engine, v.weighting, v, run / v.name / "last.pth") for v in recipe_variants(recipe)]
+    # Codex's 8.1.x controls store their final weights as "model"; Keyd runs keep the best epoch.
+    networks = [("Davi_8.1.1_Bis", "none", BIS_VARIANTS[1], FROZEN / "training" / "small" / "last.pth", "model"),
+                ("Davi_8.1.3_Bis", "linear, Dec 5 ladder", BIS_VARIANTS[3], FROZEN / "training" / "small-elo" / "last.pth",
+                 "model")]
+    networks += [(v.engine, v.weighting, v, run / v.name / "last.pth", "best") for v in recipe_variants(recipe)]
     print(f"{len(rows)} held-out rows, offsets from {ladder.parents[1].name}; weighted means of each network's "
           f"per-row policy cross-entropy (value loss in brackets)")
     results = []
-    for engine, trained, variant, last in networks:
+    for engine, trained, variant, last, kept in networks:
         state = torch.load(last, map_location="cpu", weights_only=True)
         model = build_model(variant).to(device, memory_format=torch.channels_last)
-        model.load_state_dict(state["model"] if engine.startswith("Davi_8.1") else state["best"]["weights"])
+        model.load_state_dict(state["model"] if kept == "model" else state["best"]["weights"])
         losses = per_row(model, rows, device)
         scores = {spec: [float(np.average(losses[0], weights=w)), float(np.average(losses[1], weights=w))]
                   for spec, w in masks.items()}

@@ -1,6 +1,6 @@
 """Install trained Keyd networks as mediator engines: the Bis 8.0.0 executable with each network.
 
-Each variant becomes engines/Davi/Keyd/<version>/Davi_<version>_Keyd.exe (byte-identical to the
+Each variant becomes engines/Davi/<codename>/<version>/Davi_<version>_<codename>.exe (byte-identical to the
 registered Davi_8.0.0_Bis exe, search source 2df0486) plus its santorini_evaluator.pt and a
 build.json, then `python -m play.run engines --sync` adds it to registry.json and tb_engines.
 
@@ -36,7 +36,7 @@ def package(run):
     for spec in recipe["variants"]:
         name = spec["engine"]
         result = results[name]
-        folder = root / "Davi" / "Keyd" / spec["version"]
+        folder = root / "Davi" / spec.get("codename", "Keyd") / spec["version"]
         folder.mkdir(parents=True, exist_ok=True)
         target, model = folder / f"{name}.exe", folder / "santorini_evaluator.pt"
         install(executable, target, base["sha256"])
@@ -45,7 +45,8 @@ def package(run):
         write_json(folder / "build.json", {
             **result, "weighting": spec["weighting"],
             "effective_sample_fraction": spec["effective_sample_fraction"],
-            "policy_head": "Neptune design B (1x1 conv to 32 per square, one linear layer)",
+            "policy_head": ("Neptune design B (1x1 conv to 32 per square, one linear layer)" if spec["small"]
+                            else "regular (Davi 8.0.0)"),
             "binary": "Davi_8.0.0_Bis.exe", "binary_source_commit": BIS_SEARCH_COMMIT,
             "executable_sha256": base["sha256"], "training_source_commit": recipe["source_commit"],
             "training_run": str(run), "training_recipe_sha256": sha256(run / "run-manifest.json"),

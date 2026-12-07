@@ -9,6 +9,8 @@ weighting (weighted policy cross-entropy plus value BCE, the training objective)
 
 The D4 orientation of a row cycles each epoch, so 24 epochs show every row in all eight
 orientations three times: the training of Glub 6.3.0's network (Bis 8.0.0), best at its epoch 3.
+The control regular-long (Davi 8.1.4 Bis) is Davi 8.1.0's recipe on that schedule: regular policy
+head, no weighting, so its own weighting is the unweighted loss.
 
 Usage: python train_keyd.py RUN --offsets DIR [--variants NAME ...] [--epochs N] [--rows N]
        [--validation-rows N]
@@ -42,10 +44,11 @@ class Variant:
     weighting: str
     small: bool = True
     weighted: bool = True
+    codename: str = "Keyd"
 
     @property
     def engine(self):
-        return f"Davi_{self.version}_Keyd"
+        return f"Davi_{self.version}_{self.codename}"
 
 
 VARIANTS = (
@@ -55,13 +58,16 @@ VARIANTS = (
     Variant("sigmoid100", "9.1.2", "sigmoid:100"),
 )
 # Trained longer (--epochs 24): same method as 9.0.0, so a patch version.
-LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),)
+LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
+        # Control for 9.0.1: Davi 8.1.0 (regular head, unweighted) on the 24-epoch schedule.
+        Variant("regular-long", "8.1.4", "none", small=False, weighted=False, codename="Bis"))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)
 
 
 def recipe_variants(recipe):
-    return [Variant(**{k: spec[k] for k in ("name", "version", "weighting", "small", "weighted")})
+    return [Variant(**{k: spec[k] for k in ("name", "version", "weighting", "small", "weighted")},
+                    codename=spec.get("codename", "Keyd"))
             for spec in recipe["variants"]]
 
 
