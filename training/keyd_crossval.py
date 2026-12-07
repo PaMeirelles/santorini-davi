@@ -13,46 +13,19 @@ import sys
 
 import numpy as np
 import torch
-import torch.nn.functional as F
 
-from keyd_weights import FROZEN, OLD_GLUB, SCRATCH, ladder_offsets, offset_table, weights
-from paths import MEDIATOR
-from policy_ablation_data import checked, fresh_pairs, load_rows, new_pairs, old_pairs, read_json, sha256, write_json
-from train_keyd import VARIANTS
+from keyd_weights import FROZEN, OLD_GLUB, SCRATCH, validation_deviations, weights
+from policy_ablation_data import checked, load_rows, read_json, sha256, write_json
+from train_keyd import per_row, recipe_variants
 from train_policy_ablation import VARIANTS as BIS_VARIANTS
-from train_policy_ablation import build_model, tensorize
+from train_policy_ablation import build_model
 
 SPECS = ("none", "linear:1000:0.5:1.5", "sigmoid:400", "sigmoid:200", "sigmoid:100")
 
 
 def validation_rows(ladder):
-    data = read_json(FROZEN / "data-manifest.json")
     _, val, _ = load_rows(OLD_GLUB, SCRATCH, FROZEN / "replays")
-    pairs = (old_pairs(OLD_GLUB / "data/glub-61-corpus"), new_pairs(SCRATCH, MEDIATOR),
-             fresh_pairs(FROZEN / "replays", data["fresh_replay_manifest"]["files"]["games.jsonl"]))
-    offsets, _ = ladder_offsets(ladder)
-    deviation = []
-    for rows, game_pairs in zip(val, pairs, strict=True):
-        table, _ = offset_table(game_pairs, offsets)
-        deviation.append(table.ravel()[rows["game"] * 2 + (rows["position"][:, 50] == ord("1"))])
-    deviation = np.concatenate(deviation)
-    if np.isinf(deviation).any():
-        raise ValueError("Validation rows could not be matched to their replay participants")
-    return np.concatenate(val), deviation
-
-
-@torch.inference_mode()
-def per_row(model, rows, device):
-    model.eval()
-    out = np.empty((2, len(rows)), dtype=np.float64)
-    for begin in range(0, len(rows), 4096):
-        block = rows[begin:begin + 4096]
-        x, yv, yp = tensorize(block, device)
-        policy, value = model(x)
-        out[0, begin:begin + len(block)] = F.cross_entropy(policy, yp, reduction="none").cpu().numpy()
-        out[1, begin:begin + len(block)] = F.binary_cross_entropy_with_logits(
-            value, yv, reduction="none")[:, 0].cpu().numpy()
-    return out
+    return np.concatenate(val), validation_deviations(val, ladder)
 
 
 def main():
@@ -66,14 +39,14 @@ def main():
     torch.backends.cudnn.allow_tf32 = True
     networks = [("Davi_8.1.1_Bis", "none", BIS_VARIANTS[1], FROZEN / "training" / "small" / "last.pth"),
                 ("Davi_8.1.3_Bis", "linear, Dec 5 ladder", BIS_VARIANTS[3], FROZEN / "training" / "small-elo" / "last.pth")]
-    networks += [(v.engine, v.weighting, v, run / v.name / "last.pth") for v in VARIANTS]
+    networks += [(v.engine, v.weighting, v, run / v.name / "last.pth") for v in recipe_variants(recipe)]
     print(f"{len(rows)} held-out rows, offsets from {ladder.parents[1].name}; weighted means of each network's "
           f"per-row policy cross-entropy (value loss in brackets)")
     results = []
     for engine, trained, variant, last in networks:
         state = torch.load(last, map_location="cpu", weights_only=True)
         model = build_model(variant).to(device, memory_format=torch.channels_last)
-        model.load_state_dict(state["model"])
+        model.load_state_dict(state["model"] if engine.startswith("Davi_8.1") else state["best"]["weights"])
         losses = per_row(model, rows, device)
         scores = {spec: [float(np.average(losses[0], weights=w)), float(np.average(losses[1], weights=w))]
                   for spec, w in masks.items()}

@@ -2,7 +2,7 @@
 the top quarter of their god on the Dec 5 ladder (evaluate_policy_elite.py's rule).
 
 Rebuilds the panel without touching the frozen run, checks every segment against the stored
-elite-panel.json hashes, evaluates each variant's final-epoch weights (as the 8.1.x numbers were),
+elite-panel.json hashes, evaluates each variant's kept checkpoint (the exported network),
 prints them under the stored 8.1.x results and writes RUN/elite-results.json.
 
 Usage: python keyd_elite.py RUN
@@ -19,7 +19,7 @@ from keyd_weights import FROZEN, OLD_GLUB, SCRATCH
 from paths import MEDIATOR
 from policy_ablation_data import (canonical_engine, checked, fresh_pairs, load_rows, new_pairs, old_pairs, read_json,
                                   sha256, write_json)
-from train_keyd import VARIANTS
+from train_keyd import recipe_variants
 from train_policy_ablation import build_model, evaluate
 
 PANEL = FROZEN / "training" / "elite-panel.json"
@@ -59,14 +59,14 @@ def main():
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     results = []
-    for variant in VARIANTS:
+    for variant in recipe_variants(read_json(run / "run-manifest.json")):
         last = run / variant.name / "last.pth"
         state = torch.load(last, map_location="cpu", weights_only=True)
         model = build_model(variant).to(device, memory_format=torch.channels_last)
-        model.load_state_dict(state["model"])
+        model.load_state_dict(state["best"]["weights"])
         metrics = evaluate(model, rows, device)["all"]
         results.append({"engine": variant.engine, "variant": variant.name, "weighting": variant.weighting,
-                        "checkpoint_epoch": state["completed"], "checkpoint_sha256": sha256(last), "elite": metrics})
+                        "checkpoint_epoch": state["best"]["epoch"], "checkpoint_sha256": sha256(last), "elite": metrics})
         print(line(f"{variant.engine} {variant.weighting}", metrics), flush=True)
     write_json(run / "elite-results.json", {"panel": str(PANEL), "panel_sha256": sha256(PANEL), "results": results})
 

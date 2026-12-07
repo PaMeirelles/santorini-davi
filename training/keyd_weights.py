@@ -119,6 +119,22 @@ def prepare(out, ladder, data=FROZEN, old_glub=OLD_GLUB, scratch=SCRATCH):
     return manifest
 
 
+def validation_deviations(val, ladder, data=FROZEN, old_glub=OLD_GLUB, scratch=SCRATCH):
+    """Offsets of the held-out rows' movers (val as load_rows returns it), by the training-row rule."""
+    frozen = read_json(data / "data-manifest.json")
+    pairs = (old_pairs(old_glub / "data/glub-61-corpus"), new_pairs(scratch, MEDIATOR),
+             fresh_pairs(data / "replays", frozen["fresh_replay_manifest"]["files"]["games.jsonl"]))
+    offsets, _ = ladder_offsets(ladder)
+    parts = []
+    for rows, game_pairs in zip(val, pairs, strict=True):
+        table, _ = offset_table(game_pairs, offsets)
+        parts.append(table.ravel()[rows["game"] * 2 + (rows["position"][:, 50] == ord("1"))])
+    deviation = np.concatenate(parts)
+    if np.isinf(deviation).any():
+        raise ValueError("Validation rows could not be matched to their replay participants")
+    return deviation
+
+
 def weights(deviation, spec):
     d = np.nan_to_num(deviation.astype(np.float64), nan=0.0)
     kind, *params = spec.split(":")

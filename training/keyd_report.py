@@ -15,8 +15,13 @@ CONTROLS = (("Davi_8.1.1_Bis unweighted", "small"), ("Davi_8.1.3_Bis linear, Dec
 def line(label, metrics, extra=""):
     last = metrics[-1]
     a = last["validation"]["all"]
-    return (f"{label}: epoch {last['epoch']}, validation policy CE {a['policy_ce']:.4f}, "
-            f"policy accuracy {100 * a['policy_accuracy']:.2f}%, value loss {a['value_loss']:.4f}{extra}")
+    text = (f"{label}: epoch {last['epoch']}, validation policy CE {a['policy_ce']:.4f}, "
+            f"policy accuracy {100 * a['policy_accuracy']:.2f}%, value loss {a['value_loss']:.4f}")
+    if "own_weighting" in last["validation"]:
+        best = min(metrics, key=lambda r: r["validation"]["own_weighting"]["combined_loss"])
+        text += (f"; own-weighting policy CE {last['validation']['own_weighting']['policy_ce']:.4f}, best epoch "
+                 f"{best['epoch']} at {best['validation']['own_weighting']['policy_ce']:.4f}")
+    return text + extra
 
 
 def main():
