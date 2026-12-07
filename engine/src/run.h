@@ -6,6 +6,7 @@
 #include <optional>
 #include <vector>
 #include <algorithm>
+#include <iomanip>
 
 #include "board.h"
 #include "moves.h"
@@ -34,11 +35,30 @@ public:
             if (command == "isready") {
                 std::cout << "readyok" << std::endl;
             } else if (command == "position") {
+                // position <text> [actions a1 a2 ...]: a turn start, then optionally the
+                // actions (network indices) already chosen this turn.
                 std::string position_str;
-                if (std::getline(ss, position_str)) {
-                    position_str.erase(0, position_str.find_first_not_of(" \t\n\r"));
+                if (ss >> position_str) {
                     try {
-                        board.emplace(position_str);
+                        Board start(position_str);
+                        Board current = start;
+                        std::vector<int> actions;
+                        std::string word;
+                        if (ss >> word) {
+                            if (word != "actions") throw std::invalid_argument("expected 'actions', got " + word);
+                            int action;
+                            while (ss >> action) {
+                                const auto legal = current.generate_legal_actions();
+                                if (current.get_won() || std::find(legal.begin(), legal.end(), action) == legal.end())
+                                    throw std::invalid_argument("illegal action " + std::to_string(action));
+                                current.make_action(action);
+                                if (current.get_turn() != start.get_turn() || current.get_won())
+                                    throw std::invalid_argument("actions end the turn");
+                                actions.push_back(action);
+                            }
+                        }
+                        board.emplace(start);
+                        prefix = std::move(actions);
                         std::cout << "Position set." << std::endl;
                     } catch (const std::exception& e) {
                         std::cerr << "Error setting position: " << e.what() << std::endl;
@@ -57,7 +77,8 @@ public:
                 bool output_score = false;
                 bool output_nodes = false;
                 bool output_reused = false;
-                std::optional<int> depth_opt = std::nullopt;
+                bool output_visits = false;
+                SearchLimits limits;
 
                 std::string token;
                 while (ss >> token) {
@@ -71,20 +92,27 @@ public:
                         output_nodes = true;
                     } else if (token == "reused") {
                         output_reused = true;
+                    } else if (token == "visits") {
+                        output_visits = true;
                     } else if (token == "depth" || token == "maxnodes") {  // maxnodes: mediator node matches; Davi counts evaluated nodes
-                        int d;
+                        long d;
                         if (ss >> d) {
-                            depth_opt = d;
+                            limits.max_nodes = d;
+                        }
+                    } else if (token == "maxvisits") {  // root visits, the ones inherited from the last search included
+                        long v;
+                        if (ss >> v) {
+                            limits.max_visits = v;
                         }
                     }
                 }
 
-                int remaining_time_ms = 1000 * 60 * 60; // 1 hour
-                if (!depth_opt.has_value()) {
-                    remaining_time_ms = (board->get_turn() == 1) ? gtime : btime;
+                limits.time_ms = 1000 * 60 * 60 * 10;  // an hour of search under a node or visit cap
+                if (!limits.max_nodes && !limits.max_visits) {
+                    limits.time_ms = (board->get_turn() == 1) ? gtime : btime;
                 }
 
-                SearchResult result = get_best_move(*board, remaining_time_ms, depth_opt, batch_size, &tree);
+                SearchResult result = get_best_move(*board, prefix, limits, batch_size, &tree, output_visits);
 
                 if (output_score) {
                     std::cout << "info score " << result.score << std::endl;
@@ -95,8 +123,14 @@ public:
                 if (output_reused) {
                     std::cout << "info reused " << result.reused << std::endl;
                 }
+                if (output_visits) {
+                    print_visits(result);
+                }
 
-                std::string bestmove_str = translate_sequence(result.best_action_sequence, *board);
+                // From a mid-turn root the move text covers the whole turn, prefix included.
+                std::vector<int> turn = prefix;
+                turn.insert(turn.end(), result.best_action_sequence.begin(), result.best_action_sequence.end());
+                std::string bestmove_str = translate_sequence(turn, *board);
                 std::cout << "bestmove " << bestmove_str << std::endl;
 
             } else if (command == "setoption") {
@@ -119,6 +153,24 @@ public:
                 } catch (const std::exception&) {
                     std::cerr << "Bad value for " << name << ": " << value << std::endl;
                 }
+            } else if (command == "turnactions") {
+                // turnactions <move text>: the action sequence of that move from the current turn
+                // start, and the position it leads to (or "won").
+                std::string text;
+                ss >> text;
+                std::vector<int> path;
+                std::vector<int> found;
+                if (board && find_turn_text(*board, *board, text, path, found)) {
+                    Board after = *board;
+                    std::cout << "turnactions";
+                    for (int action : found) {
+                        std::cout << ' ' << action;
+                        after.make_action(action);
+                    }
+                    std::cout << " next " << (after.get_won() ? std::string("won") : after.to_text()) << std::endl;
+                } else {
+                    std::cout << "turnactions none" << std::endl;
+                }
             } else if (command == "newgame") {
                 tree.clear();
             } else if (command == "quit") {
@@ -131,7 +183,53 @@ public:
 
 private:
     std::optional<Board> board;
+    std::vector<int> prefix;  // actions already chosen this turn from `board`
     SearchTree tree;
+
+    // One line per decision: step, phase, visits, q and proof of the node, its chosen action,
+    // then each child as action:visits:q:prior:proven:proof_dist. q is from the side to move.
+    static void print_visits(const SearchResult& result) {
+        std::ostringstream out;
+        out.setf(std::ios::fixed);
+        for (size_t step = 0; step < result.visit_path.size(); ++step) {
+            const NodeStats& node = result.visit_path[step];
+            out << "info visits step " << step << " phase " << node.phase << " n " << node.visits
+                << std::setprecision(5) << " q " << node.q << " proven " << node.proven
+                << " dist " << node.proof_dist << " best " << node.best
+                << (result.win_check ? " source wincheck" : " source search") << " children";
+            for (const ChildStats& child : node.children) {
+                out << ' ' << child.action << ':' << child.visits << ':' << std::setprecision(5) << child.q
+                    << ':' << std::setprecision(6) << child.prior << ':' << child.proven << ':' << child.proof_dist;
+            }
+            out << '\n';
+        }
+        out << "info pv";
+        for (int action : result.best_action_sequence) out << ' ' << action;
+        std::cout << out.str() << std::endl;
+    }
+
+    // The first action sequence from `board` to the end of `mover`'s turn whose move text is
+    // `text`. Like the win check, a winning move still finishes the turn with its build.
+    static bool find_turn_text(const Board& start, const Board& current, const std::string& text,
+                               std::vector<int>& path, std::vector<int>& found) {
+        const auto legal = current.generate_legal_actions();
+        if (legal.empty() || current.get_turn() != start.get_turn()) {
+            if (!path.empty() && sequence_to_text(path, start) == text) {
+                found = path;
+                return true;
+            }
+            return false;
+        }
+        for (int action : legal) {
+            Board next = current;
+            next.make_action(action);
+            path.push_back(action);
+            const bool hit = find_turn_text(start, next, text, path, found);
+            path.pop_back();
+            if (hit) return true;
+        }
+        return false;
+    }
 };
 
 } // namespace Santorini
