@@ -62,7 +62,10 @@ VARIANTS = (
 LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
         # Control for 9.0.1: Davi 8.1.0 (regular head, unweighted) on the 24-epoch schedule. Installed as
         # Davi_8.1.4_Bis (its run manifest keeps that label), renamed Davi_9.0.0_Knight on 2026-12-07.
-        Variant("regular-long", "8.1.4", "none", small=False, weighted=False, codename="Bis"))
+        Variant("regular-long", "8.1.4", "none", small=False, weighted=False, codename="Bis"),
+        # Davi 10 Lord: Knight's recipe with the policy head's parameters moved into the body, the small
+        # head on a plain trunk twice as wide (128-256-512), as fast in the engine as Knight's network.
+        Variant("wide2-long", "10.0.0", "none", small=True, weighted=False, codename="Lord", trunk=(128, 256, 512)))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)
 

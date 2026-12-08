@@ -1,0 +1,260 @@
+{
+ "positions": 60,
+ "nodes": 3000,
+ "rounds": 3,
+ "source": "C:\\Users\\rafae\\CLionProjects\\santorini-davi-explore\\tuning\\runs\\sens-glub-3000.jsonl",
+ "executable": "C:\\Users\\rafae\\PycharmProjects\\santoriniMediator\\engines\\Davi\\Bis\\8.0.0\\Davi_8.0.0_Bis.exe",
+ "networks": {
+  "knight": {
+   "parameters": 4611526,
+   "macs": null,
+   "engine": "Davi_9.0.0_Knight",
+   "forward_ms": [
+    0.5787201999919489,
+    0.5854787999996915,
+    0.5693611999740824
+   ],
+   "engine_seconds": [
+    5.529719799989834,
+    5.361420099972747,
+    5.232862000004388
+   ],
+   "evaluations": 163846,
+   "evaluations_per_second": 30484.86368641565,
+   "speed_vs_knight": 1.0
+  },
+  "keyd-9.0.1": {
+   "parameters": 1157190,
+   "macs": null,
+   "engine": "Davi_9.0.1_Keyd",
+   "forward_ms": [
+    0.4946487999986857,
+    0.5151670000050217,
+    0.5275649999966845
+   ],
+   "engine_seconds": [
+    4.904746999964118,
+    5.039903900003992,
+    5.185262999963015
+   ],
+   "evaluations": 163614,
+   "evaluations_per_second": 32441.823743771234,
+   "speed_vs_knight": 1.0641944827927055
+  },
+  "knight-untrained": {
+   "parameters": 4611526,
+   "trunk_parameters": 393024,
+   "policy_parameters": 4004901,
+   "value_parameters": 213601,
+   "macs": 14991104,
+   "trunk": [
+    64,
+    128,
+    256
+   ],
+   "small_head": false,
+   "forward_ms": [
+    0.5639630000805482,
+    0.5590242000762373,
+    0.6111155999824405
+   ],
+   "engine_seconds": [
+    5.571694800048135,
+    5.590578200004529,
+    6.242375100031495
+   ],
+   "evaluations": 170628,
+   "evaluations_per_second": 29410.764127861043,
+   "speed_vs_knight": 0.9647661354302451
+  },
+  "small-untrained": {
+   "parameters": 1157190,
+   "trunk_parameters": 393024,
+   "policy_parameters": 550565,
+   "value_parameters": 213601,
+   "macs": 10948256,
+   "trunk": [
+    64,
+    128,
+    256
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.5359598000068218,
+    0.5076918000122532,
+    0.5381006000097841
+   ],
+   "engine_seconds": [
+    5.270924500015099,
+    5.7547056000330485,
+    5.705342800007202
+   ],
+   "evaluations": 170639,
+   "evaluations_per_second": 30596.965463873683,
+   "speed_vs_knight": 1.0036772930530762
+  },
+  "deep4": {
+   "parameters": 1747782,
+   "trunk_parameters": 983616,
+   "policy_parameters": 550565,
+   "value_parameters": 213601,
+   "macs": 25693856,
+   "trunk": [
+    64,
+    128,
+    256,
+    256
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.5998384000267833,
+    0.6669222000055015,
+    0.6396482000127435
+   ],
+   "engine_seconds": [
+    5.429925100004766,
+    6.01030050002737,
+    6.449249400000554
+   ],
+   "evaluations": 170545,
+   "evaluations_per_second": 28599.77724327098,
+   "speed_vs_knight": 0.9381631992015538
+  },
+  "deep5": {
+   "parameters": 2338374,
+   "trunk_parameters": 1574208,
+   "policy_parameters": 550565,
+   "value_parameters": 213601,
+   "macs": 40439456,
+   "trunk": [
+    64,
+    128,
+    256,
+    256,
+    256
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.6878957999870181,
+    0.6837600000435486,
+    0.7402087999507785
+   ],
+   "engine_seconds": [
+    6.376963999995496,
+    6.324834799976088,
+    6.908934400009457
+   ],
+   "evaluations": 170794,
+   "evaluations_per_second": 26127.63096488893,
+   "speed_vs_knight": 0.8570689780230722
+  },
+  "deep6": {
+   "parameters": 2928966,
+   "trunk_parameters": 2164800,
+   "policy_parameters": 550565,
+   "value_parameters": 213601,
+   "macs": 55185056,
+   "trunk": [
+    64,
+    128,
+    256,
+    256,
+    256,
+    256
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.7644794000079855,
+    0.7667000000365078,
+    0.8155630000401288
+   ],
+   "engine_seconds": [
+    6.863129600009415,
+    6.804034099972341,
+    7.60790529998485
+   ],
+   "evaluations": 170380,
+   "evaluations_per_second": 24025.30398377567,
+   "speed_vs_knight": 0.788106000109214
+  },
+  "wide1.5": {
+   "parameters": 1638374,
+   "trunk_parameters": 866016,
+   "policy_parameters": 554661,
+   "value_parameters": 217697,
+   "macs": 22961056,
+   "trunk": [
+    96,
+    192,
+    384
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.5300914000254124,
+    0.5275966000044718,
+    0.5234957999782637
+   ],
+   "engine_seconds": [
+    5.092724199988879,
+    5.1186091999989,
+    5.840963000024203
+   ],
+   "evaluations": 170979,
+   "evaluations_per_second": 31954.11966101106,
+   "speed_vs_knight": 1.048196245510854
+  },
+  "wide2": {
+   "parameters": 2303878,
+   "trunk_parameters": 1523328,
+   "policy_parameters": 558757,
+   "value_parameters": 221793,
+   "macs": 39581856,
+   "trunk": [
+    128,
+    256,
+    512
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.5383122001076117,
+    0.5493264000397176,
+    0.5714746000012383
+   ],
+   "engine_seconds": [
+    5.407923599996138,
+    5.069035699998494,
+    5.627448499959428
+   ],
+   "evaluations": 171092,
+   "evaluations_per_second": 31871.771155811406,
+   "speed_vs_knight": 1.0454949539437755
+  },
+  "matched": {
+   "parameters": 4664710,
+   "trunk_parameters": 3884160,
+   "policy_parameters": 558757,
+   "value_parameters": 221793,
+   "macs": 98564256,
+   "trunk": [
+    128,
+    256,
+    512,
+    512
+   ],
+   "small_head": true,
+   "forward_ms": [
+    0.6447408000240102,
+    0.6274987999349833,
+    0.6702812000876293
+   ],
+   "engine_seconds": [
+    6.041224899992812,
+    6.014355799998157,
+    7.003931999963243
+   ],
+   "evaluations": 170580,
+   "evaluations_per_second": 26849.584669666263,
+   "speed_vs_knight": 0.880751344203343
+  }
+ }
+}
