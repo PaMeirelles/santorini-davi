@@ -41,11 +41,42 @@ inline SearchParams& search_params() {
     return params;
 }
 
+// What one search may spend. A tenth of time_ms is used unless a node or visit cap is given.
+struct SearchLimits {
+    int time_ms = 1000;
+    std::optional<long> max_nodes;    // new evaluations, inherited visits not counted
+    std::optional<long> max_visits;   // root visits, inherited visits counted
+};
+
+// Visit statistics of one decision node, for policy targets. q is from the chooser's side
+// (the side to move at the node); proven is +1 a proven win for that side, -1 a proven loss.
+struct ChildStats {
+    int action;
+    int visits;
+    double q;
+    double prior;
+    int proven;
+    int proof_dist;
+};
+struct NodeStats {
+    int phase;
+    int visits;
+    double q;
+    int proven;
+    int proof_dist;
+    int best;
+    std::vector<ChildStats> children;
+};
+
 struct SearchResult {
     std::vector<int> best_action_sequence;
     int score = 0;
     long nodes = 0;    // evaluations made by this search
     long reused = 0;   // visits the root inherited from the previous search
+    bool win_check = false;  // the turn win check answered without searching
+    // With record_visits: the root and every later decision of the same turn along the
+    // chosen line, in order.
+    std::vector<NodeStats> visit_path;
 };
 
 struct MCTSNode {
@@ -102,11 +133,13 @@ struct MCTSNode {
     }
 };
 
-// The tree kept between searches, with the position at its root.
+// The tree kept between searches. The root's position is the turn start `board` with
+// `prefix` (the actions already chosen this turn) applied.
 struct SearchTree {
     std::unique_ptr<MCTSNode> root;
     std::optional<Board> board;
-    void clear() { root.reset(); board.reset(); }
+    std::vector<int> prefix;
+    void clear() { root.reset(); board.reset(); prefix.clear(); }
 };
 
 namespace detail {
@@ -223,10 +256,11 @@ inline bool find_turn_win(const Board& board, int mover, std::vector<int>& path,
 
 // The node of `target`'s position: a node where a turn starts, at most two turn changes
 // below the root (our turn, then the opponent's). `board` is the position at `node`.
+// `root_turn_start` says whether the root itself is a turn start (not a mid-turn root).
 inline MCTSNode* find_position(MCTSNode* node, const Board& board, const std::string& target,
-                               int target_phase, int turn_changes) {
+                               int target_phase, int turn_changes, bool root_turn_start = true) {
     if (board.get_won()) return nullptr;
-    const bool turn_start = !node->parent || node->player_to_move != board.get_turn();
+    const bool turn_start = node->parent ? node->player_to_move != board.get_turn() : root_turn_start;
     if (turn_start && board.get_current_phase() == target_phase && board.to_text() == target) return node;
     if (!node->is_expanded) return nullptr;
     for (const auto& child : node->children) {
@@ -239,11 +273,37 @@ inline MCTSNode* find_position(MCTSNode* node, const Board& board, const std::st
     return nullptr;
 }
 
-// Takes the subtree of `board`'s position out of `tree` as a root for the side to move,
-// or returns null when the tree does not hold it.
-inline std::unique_ptr<MCTSNode> take_subtree(SearchTree& tree, const Board& board) {
+inline MCTSNode* child_with_action(MCTSNode* node, int action) {
+    if (!node || !node->is_expanded) return nullptr;
+    for (const auto& child : node->children) {
+        if (child->action_idx == action) return child.get();
+    }
+    return nullptr;
+}
+
+// Takes the subtree of the position `prefix` reaches from the turn start `turn_start` out of
+// `tree` as a root for the side to move (`board` is that position), or returns null when the
+// tree does not hold it.
+inline std::unique_ptr<MCTSNode> take_subtree(SearchTree& tree, const Board& turn_start,
+                                              const std::vector<int>& prefix, const Board& board) {
     if (!tree.root || !tree.board) return nullptr;
-    MCTSNode* node = find_position(tree.root.get(), *tree.board, board.to_text(), board.get_current_phase(), 0);
+    MCTSNode* node = nullptr;
+    size_t done = 0;
+    const bool same_turn = !tree.prefix.empty() && prefix.size() >= tree.prefix.size() &&
+        std::equal(tree.prefix.begin(), tree.prefix.end(), prefix.begin()) &&
+        tree.board->get_current_phase() == turn_start.get_current_phase() &&
+        tree.board->to_text() == turn_start.to_text();
+    if (same_turn) {
+        // A later decision of the root's own turn: walk down from the root.
+        node = tree.root.get();
+        done = tree.prefix.size();
+    } else {
+        Board root_board = *tree.board;
+        for (int action : tree.prefix) root_board.make_action(action);
+        node = find_position(tree.root.get(), root_board, turn_start.to_text(),
+                             turn_start.get_current_phase(), 0, tree.prefix.empty());
+    }
+    for (; node && done < prefix.size(); ++done) node = child_with_action(node, prefix[done]);
     if (!node || !node->is_expanded) return nullptr;
     std::unique_ptr<MCTSNode> subtree;
     if (node == tree.root.get()) {
@@ -287,15 +347,35 @@ inline void expand(PendingLeaf& leaf, const NNOutput& output) {
 
 } // namespace detail
 
+namespace detail {
+
+inline NodeStats node_stats(const MCTSNode& node, int phase) {
+    NodeStats stats{phase, node.visits, node.get_q(), node.proven, node.proof_dist, -1, {}};
+    stats.children.reserve(node.children.size());
+    for (const auto& child : node.children) {
+        stats.children.push_back({child->action_idx, child->visits, child->get_q(), child->prior_prob,
+                                  child->proven, child->proof_dist});
+    }
+    if (const MCTSNode* best = final_child(&node)) stats.best = best->action_idx;
+    return stats;
+}
+
+} // namespace detail
+
+// Searches the position that `prefix` (the actions already chosen this turn, empty at a turn
+// start) reaches from the turn start `turn_start`.
 inline SearchResult get_best_move(
-    Board& board,
-    int remaining_time_ms,
-    std::optional<int> max_iterations_opt = std::nullopt,
+    const Board& turn_start,
+    const std::vector<int>& prefix,
+    const SearchLimits& limits,
     size_t batch_size = DEFAULT_MCTS_BATCH_SIZE,
-    SearchTree* tree = nullptr)
+    SearchTree* tree = nullptr,
+    bool record_visits = false)
 {
     using Clock = std::chrono::steady_clock;
-    const auto end_time = Clock::now() + std::chrono::milliseconds(remaining_time_ms / 10);
+    const auto end_time = Clock::now() + std::chrono::milliseconds(limits.time_ms / 10);
+    Board board = turn_start;
+    for (int action : prefix) board.make_action(action);
 
     const SearchParams& sp = search_params();
     if (sp.win_check) {
@@ -303,10 +383,21 @@ inline SearchResult get_best_move(
         std::vector<int> win;
         if (detail::find_turn_win(board, board.get_turn(), path, win)) {
             SearchResult result;
+            result.win_check = true;
             result.best_action_sequence = win;
             Board after = board;
             for (int action : win) after.make_action(action);
             result.score = after.get_won() ? MATE : MATE - 1;
+            if (record_visits) {
+                // No search: each step lists only its winning action, proven, with no visits.
+                const int dist = after.get_won() ? 0 : 1;
+                Board step = board;
+                for (int action : win) {
+                    result.visit_path.push_back({step.get_current_phase(), 0, 1.0, 1, dist, action,
+                                                 {{action, 0, 1.0, -1.0, 1, dist}}});
+                    step.make_action(action);
+                }
+            }
             // Like the PV below: finish the turn after a winning move, whose text still
             // carries a build.
             while (after.get_turn() == board.get_turn()) {
@@ -320,7 +411,7 @@ inline SearchResult get_best_move(
     }
 
     std::unique_ptr<MCTSNode> root_owner;
-    if (sp.reuse && tree) root_owner = detail::take_subtree(*tree, board);
+    if (sp.reuse && tree) root_owner = detail::take_subtree(*tree, turn_start, prefix, board);
     const long reused_visits = root_owner ? root_owner->visits : 0;
     if (!root_owner) root_owner = std::make_unique<MCTSNode>(-1, nullptr, board.get_turn(), 1.0);
     MCTSNode& root = *root_owner;
@@ -330,15 +421,18 @@ inline SearchResult get_best_move(
     pending.reserve(batch_size);
     std::vector<const Board*> batch_boards;
     batch_boards.reserve(batch_size);
+    // Whether `queued` more evaluations stay under the node and visit caps.
+    auto under_caps = [&](long queued) {
+        return (!limits.max_nodes || nodes_searched + queued < *limits.max_nodes) &&
+               (!limits.max_visits || root.visits + queued < *limits.max_visits);
+    };
 
-    while (!root.proven && !tree_stuck && Clock::now() < end_time &&
-           (!max_iterations_opt || nodes_searched < *max_iterations_opt)) {
+    while (!root.proven && !tree_stuck && Clock::now() < end_time && under_caps(0)) {
         pending.clear();
         // A subtree with every leaf queued is skipped until the batch returns.
-        // Flush early when the tree, clock, or iteration cap cannot fill the batch.
+        // Flush early when the tree, clock, or caps cannot fill the batch.
         while (pending.size() < batch_size && !root.is_batch_blocked() &&
-               (!max_iterations_opt || nodes_searched + static_cast<long>(pending.size()) < *max_iterations_opt) &&
-               Clock::now() < end_time) {
+               under_caps(static_cast<long>(pending.size())) && Clock::now() < end_time) {
             MCTSNode* node = &root;
             Board sim_board = board;
             while (node->is_expanded) {
@@ -419,6 +513,7 @@ inline SearchResult get_best_move(
             MCTSNode* best_child = nullptr;
 
             if (curr && curr->is_expanded && !curr->children.empty()) {
+                if (record_visits) result.visit_path.push_back(detail::node_stats(*curr, temp_board.get_current_phase()));
                 best_child = detail::final_child(curr);
             }
 
@@ -441,7 +536,8 @@ inline SearchResult get_best_move(
         tree->clear();
         if (sp.reuse) {
             tree->root = std::move(root_owner);
-            tree->board.emplace(board);
+            tree->board.emplace(turn_start);
+            tree->prefix = prefix;
         }
     }
     return result;
