@@ -7,7 +7,9 @@ Protocol added on top of Bis 8.0.0 (nothing changes unless these are used):
                                         the chosen line, then "info pv <actions>"
   turnactions <move text>               "turnactions a1 a2 ... next <position|won>" or "none"
 
-Usage: python davi_visits.py check [--games 40] [--nodes 1500]
+Usage: python davi_visits.py check [--games 40] [--nodes 1500] [--exe VISITS.exe --ref-exe PLAIN.exe]
+The visits build loads santorini_evaluator.pt from its own folder, so a copy of the exe next to
+another network's weights records that network (Mirage: tuning/engines/lord_D, Lord 10.0.0 weights).
 """
 from __future__ import annotations
 
@@ -145,7 +147,7 @@ def load_games(path=SELFPLAY, limit=None):
 def check(args):
     games = load_games()
     random.Random(7).shuffle(games)
-    eng = Engine()
+    eng = Engine(args.exe)
     failures = []
 
     # 1. turnactions replays whole games: every move maps to actions, positions chain, and
@@ -170,8 +172,8 @@ def check(args):
 
     # 2. With the new options unused, play matches Bis 8.0.0 move for move along real game
     #    sequences (one engine per side, tree reuse on, as in a match).
-    bis = {s: Engine(BIS_EXE) for s in (0, 1)}
-    vis = {s: Engine(VISITS_EXE) for s in (0, 1)}
+    bis = {s: Engine(args.ref_exe) for s in (0, 1)}
+    vis = {s: Engine(args.exe) for s in (0, 1)}
     compared = 0
     for game in games[:args.games]:
         for e in (*bis.values(), *vis.values()):
@@ -194,12 +196,12 @@ def check(args):
             pos = nxt
     for e in (*bis.values(), *vis.values()):
         e.close()
-    print(f"identical to Bis: {compared} searches compared")
+    print(f"identical to {Path(args.ref_exe).name}: {compared} searches compared")
 
     # 3. Visit dumps: an expanded node has 1 + its children's visits; the chosen line is
     #    followed; a later decision of the same turn inherits exactly its node's visits.
     eng.close()
-    eng = Engine()
+    eng = Engine(args.exe)
     dumps = reuse_checks = 0
     for game in games[:args.games]:
         pos = game["position"]
@@ -246,6 +248,8 @@ def main():
     c.add_argument("--plies", type=int, default=12)
     c.add_argument("--nodes", type=int, default=1500)
     c.add_argument("--replay-games", type=int, default=400)
+    c.add_argument("--exe", default=str(VISITS_EXE), help="visits build (weights from its folder)")
+    c.add_argument("--ref-exe", default=str(BIS_EXE), help="plain engine it must match move for move")
     args = ap.parse_args()
     raise SystemExit(check(args))
 

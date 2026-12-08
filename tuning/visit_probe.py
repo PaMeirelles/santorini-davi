@@ -12,6 +12,7 @@ budget's distribution (and the raw network prior) with the reference: top-choice
 and total variation distance, overall and per phase. Resumable: stored decisions are skipped.
 
 Usage: python visit_probe.py run [--name visit-probe-1] [--positions 500]
+           [--exe engines/lord_D/Davi_10.0.0_Lord_D.exe --engine Davi_10.0.0_Lord]
        python visit_probe.py report [--name visit-probe-1]
 """
 from __future__ import annotations
@@ -29,10 +30,10 @@ from visit_store import connect, ensure_run, ensure_turns, insert_decision, load
 
 HERE = Path(__file__).resolve().parent
 BUDGETS = [100, 200, 400, 800, 1600, 3200, 6400, 12800]
-ENGINE = "Davi_8.0.0_Bis"
+SAMPLE_ENGINE = "Davi_8.0.0_Bis"   # positions come from its 60 s self-play
 SELFPLAY_60S = f"""m.node_budget IS NULL AND (
     SELECT count(*) FROM tb_match_participants p JOIN tb_engines e USING (engine_id)
-    WHERE p.match_id = m.match_id AND e.engine_name = '{ENGINE}' AND p.starting_time_ms = 60000) = 2"""
+    WHERE p.match_id = m.match_id AND e.engine_name = '{SAMPLE_ENGINE}' AND p.starting_time_ms = 60000) = 2"""
 
 
 def sample_decisions(eng, matches, count, seed):
@@ -58,22 +59,24 @@ def sample_decisions(eng, matches, count, seed):
     return out
 
 
-def build_id():
+def build_id(exe):
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True,
                             text=True).stdout.strip()
-    return f"{VISITS_EXE.name} davi-visits@{commit}"
+    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=HERE, capture_output=True,
+                            text=True).stdout.strip()
+    return f"{Path(exe).name} {branch}@{commit}"
 
 
 def run(args):
     budgets = [b for b in BUDGETS if b < args.ref] + [args.ref]
     settings = {"budgets": budgets, "positions": args.positions, "seed": args.seed,
-                "sample": f"{ENGINE} self-play, 60 s clock", "cpuct": 1.4, "fpu_value": 0,
+                "sample": f"{SAMPLE_ENGINE} self-play, 60 s clock", "cpuct": 1.4, "fpu_value": 0,
                 "solver": 1, "win_check": 1, "reuse": 1, "batch": 32}
     conn = connect()
-    run_id = ensure_run(conn, args.name, "probe", ENGINE, build_id(), settings,
+    run_id = ensure_run(conn, args.name, "probe", args.engine, build_id(args.exe), settings,
                         "Budget probe: one tree per decision grown through every budget; the last is the reference.")
     matches = load_matches(conn, SELFPLAY_60S)
-    eng = Engine()
+    eng = Engine(args.exe)
     decisions = sample_decisions(eng, matches, args.positions, args.seed)
     with conn.cursor() as cur:
         cur.execute("""SELECT DISTINCT match_id, ply, prefix FROM tb_visit_decisions WHERE run_id = %s
@@ -171,6 +174,8 @@ def main():
     r.add_argument("--positions", type=int, default=500)
     r.add_argument("--ref", type=int, default=51200)
     r.add_argument("--seed", type=int, default=12)
+    r.add_argument("--exe", default=str(VISITS_EXE), help="visits build (weights from its folder)")
+    r.add_argument("--engine", default="Davi_8.0.0_Bis", help="tb_engines name of the network it plays as")
     rep = sub.add_parser("report")
     rep.add_argument("--name", default="visit-probe-1")
     args = ap.parse_args()

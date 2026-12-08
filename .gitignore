@@ -8,3 +8,4 @@ engine/cmake-build-*/
 .vs/
 running.lock
 STOP
+tuning/engines/
