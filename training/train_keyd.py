@@ -45,6 +45,7 @@ class Variant:
     small: bool = True
     weighted: bool = True
     codename: str = "Keyd"
+    trunk: tuple = ()  # plain conv trunk widths (train_policy_ablation.build_model); () = Davi's 64-128-256
 
     @property
     def engine(self):
@@ -67,7 +68,7 @@ FIRST_RUN = tuple(v.name for v in VARIANTS)
 
 def recipe_variants(recipe):
     return [Variant(**{k: spec[k] for k in ("name", "version", "weighting", "small", "weighted")},
-                    codename=spec.get("codename", "Keyd"))
+                    codename=spec.get("codename", "Keyd"), trunk=tuple(spec.get("trunk", ())))
             for spec in recipe["variants"]]
 
 
@@ -130,7 +131,8 @@ def run_training(args, run):
         "precision": "float32 with TF32 enabled", "torch": torch.__version__,
         "checkpoint_selection": "lowest validation policy cross-entropy under the variant's own weighting "
                                 "plus unweighted value BCE (the training objective)",
-        "variants": [vars(v) | {"engine": v.engine, "effective_sample_fraction": effective_fraction(variant_weights[v])}
+        "variants": [vars(v) | {"trunk": list(v.trunk), "engine": v.engine,
+                                "effective_sample_fraction": effective_fraction(variant_weights[v])}
                      for v in variants],
     }
     recipe_path = run / "run-manifest.json"

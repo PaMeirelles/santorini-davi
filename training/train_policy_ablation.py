@@ -63,6 +63,17 @@ def build_model(variant):
             nn.Conv2d(256, 32, 1), nn.BatchNorm2d(32), nn.ReLU(), nn.Flatten(),
             nn.Linear(32 * 25, 677),
         )
+    trunk = getattr(variant, "trunk", ())
+    if trunk:
+        # Keyd trunk variants: plain 3x3 conv + batch norm + ReLU layers of these widths, the
+        # heads' first 1x1 convolution reading the last width. Without one the network is unchanged.
+        layers, width = [], INPUT_PLANES
+        for out in trunk:
+            layers += [nn.Conv2d(width, out, 3, padding=1), nn.BatchNorm2d(out), nn.ReLU()]
+            width = out
+        model.shared_conv = nn.Sequential(*layers)
+        model.policy_head[0] = nn.Conv2d(width, model.policy_head[0].out_channels, 1)
+        model.value_head[0] = nn.Conv2d(width, model.value_head[0].out_channels, 1)
     return model
 
 
