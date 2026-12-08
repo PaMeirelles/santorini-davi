@@ -60,7 +60,8 @@ VARIANTS = (
 )
 # Trained longer (--epochs 24): same method as 9.0.0, so a patch version.
 LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
-        # Control for 9.0.1: Davi 8.1.0 (regular head, unweighted) on the 24-epoch schedule.
+        # Control for 9.0.1: Davi 8.1.0 (regular head, unweighted) on the 24-epoch schedule. Installed as
+        # Davi_8.1.4_Bis (its run manifest keeps that label), renamed Davi_9.0.0_Knight on 2026-12-07.
         Variant("regular-long", "8.1.4", "none", small=False, weighted=False, codename="Bis"))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)

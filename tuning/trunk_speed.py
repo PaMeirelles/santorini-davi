@@ -5,8 +5,8 @@ Each network is timed two ways:
            at a fixed number of new evaluations; evaluations per second over all positions
   forward  the bare TorchScript network on the GPU at batch 16 (Davi's leaf batch), ms per batch
 
-Networks: the two trained references (Knight: Bis's regular head and trunk, registered as
-Davi_8.1.4_Bis; 9.0.1 Keyd: small head), the same two shapes untrained, and the small head on
+Networks: the two trained references (Davi 9.0.0 Knight: Bis's regular head and trunk;
+9.0.1 Keyd: small head), the same two shapes untrained, and the small head on
 wider or deeper plain trunks, untrained (speed does not depend on the weights; the untrained
 references show how much the tree shape of a trained network changes it). Candidates take turns
 in every round so a busy GPU slows them alike.
@@ -33,7 +33,7 @@ from train_policy_ablation import INPUT_PLANES, build_model  # noqa: E402
 
 MEDIATOR = Path("C:/Users/rafae/PycharmProjects/santoriniMediator")
 SOURCE = Path("C:/Users/rafae/CLionProjects/santorini-davi-explore/tuning/runs/sens-glub-3000.jsonl")
-TRAINED = {"knight": "Davi_8.1.4_Bis", "keyd-9.0.1": "Davi_9.0.1_Keyd"}
+TRAINED = {"knight": "Davi_9.0.0_Knight", "keyd-9.0.1": "Davi_9.0.1_Keyd"}
 SHAPES = {  # name: (small head, trunk widths)
     "knight-untrained": (False, (64, 128, 256)),
     "small-untrained": (True, (64, 128, 256)),
