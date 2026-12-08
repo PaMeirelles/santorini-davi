@@ -15,8 +15,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import queue
 import random
 import subprocess
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -69,11 +71,22 @@ def parse_visits(line: str) -> Decision:
                     int(head["proven"]), int(head["dist"]), int(head["best"]), head["source"], children)
 
 
+class PositionRefused(RuntimeError):
+    pass
+
+
 class Engine:
+    """stdout and stderr are read by threads into one queue: the engine reports refused
+    commands only on stderr, and a client that waited on stdout alone would hang."""
+
     def __init__(self, exe=VISITS_EXE, options=None):
         exe = Path(exe)
         self.p = subprocess.Popen([str(exe)], cwd=str(exe.parent), stdin=subprocess.PIPE,
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1)
+        self.q: queue.Queue = queue.Queue()
+        self.errors: list[str] = []
+        for stream, tag in ((self.p.stdout, "out"), (self.p.stderr, "err")):
+            threading.Thread(target=self._pump, args=(stream, tag), daemon=True).start()
         for name, value in (options or {}).items():
             self.send(f"setoption name {name} value {value}")
 
@@ -81,16 +94,45 @@ class Engine:
         self.p.stdin.write(line + "\n")
         self.p.stdin.flush()
 
+    def _pump(self, stream, tag):
+        for line in stream:
+            self.q.put((tag, line))
+        self.q.put((tag, None))
+
+    def _next(self, timeout=600):
+        try:
+            return self.q.get(timeout=timeout)
+        except queue.Empty:
+            raise RuntimeError(f"engine silent for {timeout} s") from None
+
     def readline(self) -> str:
-        line = self.p.stdout.readline()
-        if not line:
-            raise RuntimeError("engine exited: " + self.p.stderr.read()[-2000:])
-        return line
+        """Next stdout line; stderr lines are kept in self.errors."""
+        while True:
+            tag, line = self._next()
+            if line is None:
+                if tag == "out":
+                    raise RuntimeError("engine exited: " + "".join(self.errors[-20:]))
+                continue
+            if tag == "out":
+                return line
+            self.errors.append(line)
 
     def position(self, text: str, actions=()):
+        """Raises PositionRefused (engine still usable) when the engine rejects the position."""
         self.send(f"position {text}" + (" actions " + " ".join(map(str, actions)) if actions else ""))
-        line = self.readline()
-        if not line.startswith("Position set"):
+        while True:
+            tag, line = self._next()
+            if line is None:
+                if tag == "out":
+                    raise RuntimeError("engine exited: " + "".join(self.errors[-20:]))
+                continue
+            if tag == "err":
+                self.errors.append(line)
+                if line.startswith("Error"):
+                    raise PositionRefused(line.strip())
+                continue
+            if line.startswith("Position set"):
+                return
             raise RuntimeError(f"position refused: {line!r}")
 
     def go(self, *, maxvisits=None, maxnodes=None, visits=True, extra="score nodes reused") -> SearchOutput:

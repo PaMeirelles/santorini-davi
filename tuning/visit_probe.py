@@ -25,7 +25,7 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
-from davi_visits import VISITS_EXE, Engine
+from davi_visits import VISITS_EXE, Engine, PositionRefused
 from visit_store import connect, ensure_run, ensure_turns, insert_decision, load_matches
 
 HERE = Path(__file__).resolve().parent
@@ -55,6 +55,10 @@ def sample_decisions(eng, matches, count, seed):
         if not actions:
             continue
         step = rng.randrange(len(actions))
+        try:  # a recorded trailing pass can follow a turn the engine already ended
+            eng.position(pos, actions[:step])
+        except PositionRefused:
+            continue
         out.append((match, ply + 1, pos, actions[:step], actions[step]))
     return out
 
