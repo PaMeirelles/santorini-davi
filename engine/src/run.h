@@ -171,6 +171,27 @@ public:
                 } else {
                     std::cout << "turnactions none" << std::endl;
                 }
+            } else if (command == "turnfromactions") {
+                // turnfromactions a1 a2 ...: apply actions from the current turn start until the
+                // turn ends; "turnfromactions <used> next <position|won>", or "none" when an action
+                // is illegal or the list ends mid-turn. For move texts turnactions cannot read.
+                std::vector<int> actions;
+                for (int a; ss >> a;) actions.push_back(a);
+                bool ok = board.has_value();
+                size_t used = 0;
+                std::optional<Board> after = board;
+                if (ok) {
+                    const auto turn = after->get_turn();
+                    while (used < actions.size() && !after->get_won() && after->get_turn() == turn) {
+                        const auto legal = after->generate_legal_actions();
+                        if (std::find(legal.begin(), legal.end(), actions[used]) == legal.end()) { ok = false; break; }
+                        after->make_action(actions[used++]);
+                    }
+                    ok = ok && used > 0 && (after->get_won() || after->get_turn() != turn);
+                }
+                if (ok) std::cout << "turnfromactions " << used << " next "
+                                  << (after->get_won() ? std::string("won") : after->to_text()) << std::endl;
+                else std::cout << "turnfromactions none" << std::endl;
             } else if (command == "newgame") {
                 tree.clear();
             } else if (command == "quit") {

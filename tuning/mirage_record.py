@@ -1,0 +1,225 @@
+"""Mirage: relabel Lord's training corpus with MCTS visit distributions, stored in PostgreSQL.
+
+Corpus: the fresh PostgreSQL replays of the frozen Bis/Knight/Lord corpus
+(santorini-davi-policy-elo/data/policy-head-elo-mapped/replays). In train.npy one decision is 8
+consecutive D4 views, view 0 in the game's own frame, games contiguous and in order; decision
+index = view index / 8, stored as tb_visit_decisions.corpus_decision.
+
+Per game (training games of PostgreSQL origin, shuffled with --seed, the first --games taken):
+replay the match's moves_text; each turn's corpus actions must be the same set the engine's
+turnactions gives for the move (the corpus order is kept: Hermes's two walks, for one, can be
+listed in either order). Each turn starts a fresh tree (newgame); later steps of the turn reuse it
+and are topped up to the budget (go maxvisits counts inherited visits). Decisions the engine
+refuses (a recorded trailing pass after a turn it already ended) are left out; games that do not
+line up are skipped and counted.
+
+Workers are subprocesses of this script (one engine each); the parent prints PROGRESS from the
+database every minute. Resumable: stored decisions are skipped.
+
+Usage: python mirage_record.py run --name mirage-rec-1 [--budget 3200] [--games 4000] [--workers 3]
+       python mirage_record.py report --name mirage-rec-1
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+from davi_visits import Engine, PositionRefused
+from visit_store import connect, ensure_run, ensure_turns, insert_decision, load_matches
+
+HERE = Path(__file__).resolve().parent
+CORPUS = HERE.parents[1] / "santorini-davi-policy-elo/data/policy-head-elo-mapped/replays"
+EXE = HERE / "engines/lord_D/Davi_10.0.0_Lord_D.exe"
+ENGINE = "Davi_10.0.0_Lord"
+
+
+def turn_actions(eng, move):
+    """turnactions, with the game logs' spelled-out Hermes double walk (c2c3c3c4c5: walk, walk,
+    build) collapsed to the engine's form (c2c4c5: start, final square, build) when needed."""
+    actions, nxt = eng.turnactions(move)
+    if actions is None and len(move) == 10 and move[2:4] == move[4:6]:
+        actions, nxt = eng.turnactions(move[:2] + move[6:])
+    return actions, nxt
+
+
+def line_up(eng, match, first, count, played):
+    """The match's turns as (ply, turn start, corpus actions, first decision index), or (None, why).
+
+    A turn's corpus actions must be the set turnactions reads from the move text (the corpus order
+    is kept). Move texts the engine cannot read (Atlas domes written with D, Hermes moving both
+    workers) are lined up from the corpus actions with turnfromactions instead."""
+    turns, pos, cursor = [], match.position, first
+    for ply, move in enumerate(match.moves, start=1):
+        eng.position(pos)
+        actions, nxt = turn_actions(eng, move)
+        if actions is None:
+            used, nxt = eng.turnfromactions([int(a) for a in played[cursor:first + count]])
+            if used is None:
+                return None, "unreadable move"
+            actions = [int(a) for a in played[cursor:cursor + used]]
+        rows = [int(a) for a in played[cursor:cursor + len(actions)]]
+        if sorted(rows) != sorted(actions):
+            return None, "action set differs"
+        turns.append((ply, pos, rows, cursor))
+        cursor += len(actions)
+        if nxt == "won":
+            break
+        pos = nxt
+    if cursor != first + count:
+        return None, "decision count differs"
+    return turns, None
+
+
+def corpus_index(corpus):
+    """game -> (first decision index, decision count) and the view-0 played actions."""
+    views = np.load(corpus / "train.npy", mmap_mode="r")
+    game = np.asarray(views["game"][::8])
+    if len(views) % 8 or not (np.asarray(views["game"][7::8]) == game).all():
+        raise ValueError("train.npy is not 8 views per decision")
+    ids, start, count = np.unique(game, return_index=True, return_counts=True)
+    if not (np.diff(start) == count[:-1]).all():
+        raise ValueError("train.npy games are not contiguous")
+    return {int(g): (int(s), int(c)) for g, s, c in zip(ids, start, count)}, np.asarray(views["policy"][::8])
+
+
+def selected_games(corpus, games, seed):
+    with (corpus / "games.jsonl").open(encoding="utf-8") as stream:
+        rows = [json.loads(line) for line in stream]
+    train = [g for g in rows if not g["validation"] and g["source"] == "postgres"]
+    random.Random(seed).shuffle(train)
+    return train[:games]
+
+
+def settings_for(args):
+    manifest = json.loads((CORPUS / "manifest.json").read_text(encoding="utf-8"))
+    return {"budget": args.budget, "seed": args.seed,
+            "corpus": str(CORPUS), "corpus_train_sha256": manifest["files"]["train.npy"],
+            "selection": "training games of postgres origin, shuffled with seed, first N",
+            "tree": "newgame per turn, reuse within the turn, every decision topped up to budget",
+            "cpuct": 1.4, "fpu_value": 0, "solver": 1, "win_check": 1, "batch": 32}
+
+
+def build_id():
+    commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True,
+                            text=True).stdout.strip()
+    return f"{EXE.name} mirage@{commit}"
+
+
+def work(args):
+    conn = connect()
+    run_id = ensure_run(conn, args.name, "reanalysis", ENGINE, build_id(), settings_for(args))
+    index, played = corpus_index(CORPUS)
+    games = selected_games(CORPUS, args.games, args.seed)[args.shard::args.workers]
+    with conn.cursor() as cur:
+        cur.execute("SELECT corpus_decision FROM tb_visit_decisions WHERE run_id = %s AND corpus_decision IS NOT NULL",
+                    (run_id,))
+        done = {r[0] for r in cur.fetchall()}
+    eng = Engine(EXE)
+    stats = {"games": 0, "skipped_games": 0, "decisions": 0, "refused": 0}
+    for game in games:
+        first, count = index[game["game"]]
+        if all(d in done for d in range(first, first + count)):
+            continue
+        matches = load_matches(conn, "m.match_id = %s", (game["match_id"],))
+        if not matches or matches[0].position != game["position"]:
+            stats["skipped_games"] += 1
+            continue
+        match = matches[0]
+        turns, reason = line_up(eng, match, first, count, played)
+        if turns is None:
+            stats["skipped_games"] += 1
+            continue
+        with conn.cursor() as cur:
+            ensure_turns(cur, match)
+            for ply, pos, rows, base in turns:
+                eng.newgame()
+                for step, action in enumerate(rows):
+                    decision = base + step
+                    if decision in done:
+                        continue
+                    try:
+                        eng.position(pos, rows[:step])
+                    except PositionRefused:
+                        stats["refused"] += 1
+                        break  # the rest of this turn is past the engine's end of turn
+                    t0 = time.perf_counter()
+                    out = eng.go(maxvisits=args.budget)
+                    insert_decision(cur, run_id, match.match_id, ply, pos, rows[:step], args.budget, action,
+                                    out, round(time.perf_counter() - t0, 3), corpus_decision=decision)
+                    stats["decisions"] += 1
+        conn.commit()
+        stats["games"] += 1
+        if stats["games"] % 25 == 0:
+            print(f"worker {args.shard}: {json.dumps(stats)}", flush=True)
+    eng.close()
+    print(f"worker {args.shard} finished: {json.dumps(stats)}", flush=True)
+
+
+def counts(conn, name):
+    with conn.cursor() as cur:
+        cur.execute("""SELECT count(*), count(*) FILTER (WHERE win_check), count(*) FILTER (WHERE cardinality(actions) = 1),
+                              coalesce(sum(evaluations), 0), coalesce(sum(seconds), 0)
+                       FROM tb_visit_decisions d JOIN tb_visit_runs r USING (run_id) WHERE r.name = %s""", (name,))
+        return cur.fetchone()
+
+
+def run(args):
+    games = selected_games(CORPUS, args.games, args.seed)
+    index, _ = corpus_index(CORPUS)
+    total = sum(index[g["game"]][1] for g in games)
+    conn = connect()
+    ensure_run(conn, args.name, "reanalysis", ENGINE, build_id(), settings_for(args),
+               "Mirage: Lord 10.0.0 visit distributions for the fresh replays of its training corpus.")
+    base = [sys.executable, str(Path(__file__).resolve()), "work", "--name", args.name, "--budget", str(args.budget),
+            "--games", str(args.games), "--seed", str(args.seed), "--workers", str(args.workers)]
+    procs = [subprocess.Popen(base + ["--shard", str(i)], cwd=HERE) for i in range(args.workers)]
+    print(f"{len(games)} games, {total} corpus decisions, {args.workers} workers at {args.budget} visits", flush=True)
+    start, first = time.time(), counts(conn, args.name)[0]
+    while any(p.poll() is None for p in procs):
+        time.sleep(60)
+        n = counts(conn, args.name)[0]
+        rate = (n - first) / max(1.0, time.time() - start) * 3600
+        print(f"PROGRESS {n}/{total} {rate:.0f} decisions/h", flush=True)
+    codes = [p.returncode for p in procs]
+    print("RESULT " + report_line(conn, args.name, total), flush=True)
+    return 1 if any(codes) else 0
+
+
+def report_line(conn, name, total=None):
+    n, wincheck, forced, evaluations, seconds = counts(conn, name)
+    speed = evaluations / seconds if seconds else 0
+    of = f"/{total}" if total else ""
+    return (f"{name}: {n}{of} decisions stored ({wincheck} win-check, {forced} single-action), "
+            f"{speed:.0f} evaluations/s per worker")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    for cmd in ("run", "work"):
+        p = sub.add_parser(cmd)
+        p.add_argument("--name", required=True)
+        p.add_argument("--budget", type=int, default=3200)
+        p.add_argument("--games", type=int, default=4000)
+        p.add_argument("--seed", type=int, default=1)
+        p.add_argument("--workers", type=int, default=3)
+        p.add_argument("--shard", type=int, default=0)
+    rep = sub.add_parser("report")
+    rep.add_argument("--name", required=True)
+    args = ap.parse_args()
+    if args.cmd == "run":
+        return run(args)
+    if args.cmd == "work":
+        return work(args)
+    print(report_line(connect(), args.name))
+
+
+if __name__ == "__main__":
+    sys.exit(main())

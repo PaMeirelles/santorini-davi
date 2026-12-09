@@ -83,7 +83,7 @@ def ensure_turns(cur, match: Match):
 
 
 def insert_decision(cur, run_id, match_id, ply, position, prefix, budget, played,
-                    out: SearchOutput, seconds=None):
+                    out: SearchOutput, seconds=None, corpus_decision=None):
     """Stores the root decision of a search (out.decisions[0]).
 
     played is stored only when it is among the stored children: a win-check answer lists just the
@@ -95,13 +95,14 @@ def insert_decision(cur, run_id, match_id, ply, position, prefix, budget, played
     cur.execute("""
         INSERT INTO tb_visit_decisions (run_id, match_id, ply, position, prefix, budget, phase, played,
             visits, inherited, evaluations, q, proven, proof_dist, best, win_check,
-            actions, child_visits, child_q, child_prior, child_proven, child_proof_dist, seconds)
+            actions, child_visits, child_q, child_prior, child_proven, child_proof_dist, seconds,
+            corpus_decision)
         VALUES (%s, %s, %s, %s, %s::smallint[], %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                %s::smallint[], %s, %s::real[], %s::real[], %s::smallint[], %s::smallint[], %s)
+                %s::smallint[], %s, %s::real[], %s::real[], %s::smallint[], %s::smallint[], %s, %s)
         ON CONFLICT (run_id, match_id, ply, prefix, budget) DO NOTHING""",
         (run_id, match_id, ply, position, list(prefix), budget, d.phase, played,
          d.visits, out.info.get("reused", 0), out.info.get("nodes", 0), d.q, d.proven, d.proof_dist,
          d.best, wincheck,
          [c.action for c in d.children], [c.visits for c in d.children], [c.q for c in d.children],
          None if wincheck else [c.prior for c in d.children],
-         [c.proven for c in d.children], [c.proof_dist for c in d.children], seconds))
+         [c.proven for c in d.children], [c.proof_dist for c in d.children], seconds, corpus_decision))

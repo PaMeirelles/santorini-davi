@@ -165,6 +165,14 @@ class Engine:
         i = parts.index("next")
         return [int(x) for x in parts[1:i]], parts[i + 1]
 
+    def turnfromactions(self, actions):
+        """(actions used, next position or "won") applying actions from the turn start, or (None, None)."""
+        self.send("turnfromactions " + " ".join(map(str, actions)))
+        parts = self.readline().split()
+        if parts[1] == "none":
+            return None, None
+        return int(parts[1]), parts[3]
+
     def newgame(self):
         self.send("newgame")
 
