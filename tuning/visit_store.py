@@ -84,9 +84,14 @@ def ensure_turns(cur, match: Match):
 
 def insert_decision(cur, run_id, match_id, ply, position, prefix, budget, played,
                     out: SearchOutput, seconds=None):
-    """Stores the root decision of a search (out.decisions[0])."""
+    """Stores the root decision of a search (out.decisions[0]).
+
+    played is stored only when it is among the stored children: a win-check answer lists just the
+    winning action it found, and the game may have played another one (it stays in tb_match_moves)."""
     d: Decision = out.decisions[0]
     wincheck = d.source == "wincheck"
+    if played is not None and played not in {c.action for c in d.children}:
+        played = None
     cur.execute("""
         INSERT INTO tb_visit_decisions (run_id, match_id, ply, position, prefix, budget, phase, played,
             visits, inherited, evaluations, q, proven, proof_dist, best, win_check,
