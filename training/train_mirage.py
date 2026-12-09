@@ -16,7 +16,8 @@ Reports per arm and for Lord itself: on the held-out relabelled decisions, cross
 visit targets and top-1 agreement with the search's choice and with the played move; on Lord's
 validation split, the usual one-hot policy CE and value loss.
 
---value-weight scales the value loss (0: policy loss only); --train policy-head freezes the trunk
+Batch-norm running statistics stay Lord's unless --bn train (they otherwise drift to the fine-tune
+mix and move the value output even when only the policy head trains). --value-weight scales the value loss (0: policy loss only); --train policy-head freezes the trunk
 and value head, so the value output stays exactly Lord's.
 
 Usage: python train_mirage.py RUN [--passes 3] [--lr 3e-4] [--arms soft onehot]
@@ -118,8 +119,13 @@ def holdout_metrics(model, packed, ids, actions, probs, best, device):
             "played_ce": sums[3] / n}
 
 
-def train(model, optimizer, arm, packed, train_ids, label_of, actions, probs, passes, device, run, value_weight=1.0):
+def train(model, optimizer, arm, packed, train_ids, label_of, actions, probs, passes, device, run, value_weight=1.0,
+          freeze_bn=True):
     model.train()
+    if freeze_bn:  # keep Lord's batch-norm statistics: the fine-tune mix is not Lord's row distribution
+        for module in model.modules():
+            if isinstance(module, torch.nn.modules.batchnorm._BatchNorm):
+                module.eval()
     rng = np.random.default_rng(SEED)
     total = passes * len(train_ids)
     done = 0
@@ -158,6 +164,8 @@ def main():
     ap.add_argument("--validation-rows", type=int, default=0, help="0 = Lord's whole validation split")
     ap.add_argument("--value-weight", type=float, default=1.0)
     ap.add_argument("--train", choices=["all", "policy-head"], default="all")
+    ap.add_argument("--bn", choices=["frozen", "train"], default="frozen",
+                    help="frozen: batch-norm running statistics stay Lord's")
     args = ap.parse_args()
     if subprocess.check_output(["git", "status", "--porcelain", "training", "tuning"], cwd=REPO, text=True).strip():
         ap.error("Commit the training code first: the run records the source commit")
@@ -193,7 +201,7 @@ def main():
               "visits_run": args.visits, "lord": str(LORD_RUN), "lord_sha256": sha256(LORD_RUN / "wide2-long/last.pth"),
               "relabelled_train_rows": int((~held).sum()), "other_rows": len(others),
               "holdout_rows": int(held.sum()), "holdout": "match_id % 10 == 0",
-              "passes": args.passes, "lr": args.lr, "value_weight": args.value_weight, "train": args.train, "batch": BATCH, "seed": SEED,
+              "passes": args.passes, "lr": args.lr, "value_weight": args.value_weight, "train": args.train, "bn": args.bn, "batch": BATCH, "seed": SEED,
               "optimizer": "Lord's Adam state continued", "validation_rows": len(validation)}
     write_json(run / "run-manifest.json", recipe)
     event(run, "training_started", **recipe)
@@ -218,7 +226,7 @@ def main():
                 param.requires_grad_(name.startswith("policy_head."))
         started = time.monotonic()
         train(model, optimizer, arm, packed, train_ids, label_of, actions, probs, args.passes, device, run,
-              args.value_weight)
+              args.value_weight, args.bn == "frozen")
         metrics = {"holdout": holdout_metrics(model, packed, *ho, device),
                    "validation": evaluate(model, validation, device)["all"], "seconds": time.monotonic() - started}
         (run / variant.name).mkdir(exist_ok=True)  # export writes here
