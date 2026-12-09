@@ -33,6 +33,7 @@ from keyd_weights import (FROZEN, OLD_GLUB, SCRATCH, effective_fraction, load_de
                           weights)
 from paths import REPO
 from policy_ablation_data import checked, load_rows, read_json, sha256, write_json
+from visit_targets import load_labels
 from train_policy_ablation import (BATCH, LEARNING_RATE, SEED, build_model, checkpoint, evaluate, event,
                                    export, tensorize, train_epoch)
 
@@ -46,6 +47,7 @@ class Variant:
     weighted: bool = True
     codename: str = "Keyd"
     trunk: tuple = ()  # plain conv trunk widths (train_policy_ablation.build_model); () = Davi's 64-128-256
+    visits: str = ""  # tb_visit_runs name: visit-distribution policy targets for its rows (Mirage)
 
     @property
     def engine(self):
@@ -65,14 +67,20 @@ LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
         Variant("regular-long", "8.1.4", "none", small=False, weighted=False, codename="Bis"),
         # Davi 10 Lord: Knight's recipe with the policy head's parameters moved into the body, the small
         # head on a plain trunk twice as wide (128-256-512), as fast in the engine as Knight's network.
-        Variant("wide2-long", "10.0.0", "none", small=True, weighted=False, codename="Lord", trunk=(128, 256, 512)))
+        Variant("wide2-long", "10.0.0", "none", small=True, weighted=False, codename="Lord", trunk=(128, 256, 512)),
+        # Davi 11 Mirage: Lord's recipe exactly (rows, order, D4 draws, seed, schedule); only the policy
+        # target of the rows relabelled by a 3200-visit Lord search (mirage-rec-1, ~10% of the rows)
+        # is the root visit distribution instead of the played move.
+        Variant("mirage", "11.0.0", "none", small=True, weighted=False, codename="Mirage", trunk=(128, 256, 512),
+                visits="mirage-rec-1"))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)
 
 
 def recipe_variants(recipe):
     return [Variant(**{k: spec[k] for k in ("name", "version", "weighting", "small", "weighted")},
-                    codename=spec.get("codename", "Keyd"), trunk=tuple(spec.get("trunk", ())))
+                    codename=spec.get("codename", "Keyd"), trunk=tuple(spec.get("trunk", ())),
+                    visits=spec.get("visits", ""))
             for spec in recipe["variants"]]
 
 
@@ -125,6 +133,12 @@ def run_training(args, run):
     torch.backends.cuda.matmul.allow_tf32 = True
     torch.backends.cudnn.allow_tf32 = True
     budget = min(args.rows or len(deviation), len(deviation))
+    labels = {}
+    for v in variants:
+        if v.visits:
+            labels[v] = load_labels(v.visits, len(index[0]) + len(index[1]), index[2]).index(len(deviation))
+            print(f"{v.name}: {len(labels[v].rows)} rows with visit targets "
+                  f"({100 * len(labels[v].rows) / len(deviation):.1f}% of training rows)", flush=True)
     recipe = {
         "source_commit": args.commit, "frozen_data_manifest_sha256": sha256(data / "data-manifest.json"),
         "offsets": str(args.offsets), "offsets_sha256": offsets["deviations_sha256"], "ladder": offsets["ladder"],
@@ -136,7 +150,9 @@ def run_training(args, run):
         "checkpoint_selection": "lowest validation policy cross-entropy under the variant's own weighting "
                                 "plus unweighted value BCE (the training objective)",
         "variants": [vars(v) | {"trunk": list(v.trunk), "engine": v.engine,
-                                "effective_sample_fraction": effective_fraction(variant_weights[v])}
+                                "effective_sample_fraction": effective_fraction(variant_weights[v]),
+                                **({"visit_target_rows": len(labels[v].rows), "visit_targets_sha256": labels[v].sha256()}
+                                   if v in labels else {})}
                      for v in variants],
     }
     recipe_path = run / "run-manifest.json"
@@ -169,7 +185,7 @@ def run_training(args, run):
                 continue
             started = time.monotonic()
             losses = train_epoch(model, optimizer, variant, train, index, variant_weights[variant], epoch, budget,
-                                 run, device, packed)
+                                 run, device, packed, labels.get(variant))
             metrics = evaluate(model, validation, device)
             metrics["own_weighting"] = own_weighting(model, validation, validation_weights[variant], device)
             record = {"epoch": epoch, "validation": metrics, **losses, "seconds": time.monotonic() - started}

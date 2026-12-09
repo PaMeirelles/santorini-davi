@@ -116,10 +116,16 @@ def tensorize(rows, device):
     return x.reshape(-1, INPUT_PLANES, 5, 5), raw[:, 59:60].float(), raw[:, 60].contiguous()
 
 
-def train_batch(model, optimizer, x, value_target, policy_target, weights):
+def train_batch(model, optimizer, x, value_target, policy_target, weights, soft=None):
+    """soft: (row positions in the batch, (n, 677) target distributions) replacing those rows'
+    one-hot policy target (Mirage visit targets); None leaves the loss exactly as before."""
     optimizer.zero_grad(set_to_none=True)
     policy, value = model(x)
     policy_ce = F.cross_entropy(policy, policy_target, reduction="none")
+    if soft is not None:
+        where, target = soft
+        soft_ce = -(target * F.log_softmax(policy.index_select(0, where), 1)).sum(1)
+        policy_ce = policy_ce.index_copy(0, where, soft_ce)
     value_loss = F.binary_cross_entropy_with_logits(value, value_target)
     policy_loss = (policy_ce * weights).mean() if weights is not None else policy_ce.mean()
     (value_loss + policy_loss).backward()
@@ -127,7 +133,10 @@ def train_batch(model, optimizer, x, value_target, policy_target, weights):
     return value_loss.detach(), policy_loss.detach(), policy_ce.detach().mean()
 
 
-def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget, run, device, packed):
+from visit_targets import soft_tensor  # noqa: E402
+
+
+def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget, run, device, packed, labels=None):
     boundaries = np.cumsum([0, *(len(keep) for keep in index)])
     rng = np.random.default_rng(SEED + epoch)
     order = rng.permutation(len(weights))[:budget]
@@ -152,7 +161,14 @@ def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget
             rows = oriented(packed[ids], view)
         x, yv, yp = tensorize(rows, device)
         w = torch.from_numpy(weights[ids]).to(device) if variant.weighted else None
-        losses = train_batch(model, optimizer, x, yv, yp, w)
+        soft = None
+        if labels is not None:
+            numbers = labels.label_of[ids]
+            sel = np.flatnonzero(numbers >= 0)
+            if len(sel):
+                target = soft_tensor(labels.actions[numbers[sel]], labels.probs[numbers[sel]], view[sel], device)
+                soft = torch.from_numpy(sel).to(device), target
+        losses = train_batch(model, optimizer, x, yv, yp, w, soft)
         sums += torch.stack(losses) * len(ids)
         completed += len(ids)
         if batch == 1 or batch % 1000 == 0 or completed == len(order):
