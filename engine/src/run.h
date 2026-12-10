@@ -66,6 +66,26 @@ public:
                 } else {
                     std::cerr << "Error: Missing position argument." << std::endl;
                 }
+            } else if (command == "positionstate") {
+                // positionstate <text> <phase> <active> <origin> <previous_build> <prebuilt>: a
+                // mid-turn root from a corpus row's turn context, the turn's earlier actions unknown.
+                std::string position_str;
+                int phase, active, origin, previous_build, prebuilt;
+                if (ss >> position_str >> phase >> active >> origin >> previous_build >> prebuilt) {
+                    try {
+                        Board state(position_str);
+                        state.set_turn_state(phase, active, origin, previous_build, prebuilt != 0);
+                        if (state.generate_legal_actions().empty()) throw std::invalid_argument("no legal actions");
+                        board.emplace(state);
+                        prefix.clear();
+                        tree.clear();
+                        std::cout << "Position set." << std::endl;
+                    } catch (const std::exception& e) {
+                        std::cerr << "Error setting position: " << e.what() << std::endl;
+                    }
+                } else {
+                    std::cerr << "Error: positionstate needs a position and five numbers." << std::endl;
+                }
             } else if (command == "go") {
                 if (!board) {
                     std::cout << "bestmove none" << std::endl;

@@ -152,7 +152,8 @@ def work(args):
                     t0 = time.perf_counter()
                     out = eng.go(maxvisits=args.budget)
                     insert_decision(cur, run_id, match.match_id, ply, pos, rows[:step], args.budget, action,
-                                    out, round(time.perf_counter() - t0, 3), corpus_decision=decision)
+                                    out, round(time.perf_counter() - t0, 3), corpus_decision=decision,
+                                    corpus_segment=2)
                     stats["decisions"] += 1
         conn.commit()
         stats["games"] += 1

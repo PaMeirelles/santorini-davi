@@ -1,6 +1,7 @@
 @echo off
 rem Davi visits build: Bis 8.0.0 + visit dumps for policy targets (go ... visits), mid-turn
-rem roots (position <text> actions ...), visit caps (go maxvisits N) and turnactions <move>.
+rem roots (position <text> actions ..., positionstate <row state>), visit caps (go maxvisits N),
+rem turnactions <move> and turnfromactions <actions>.
 rem Output: engine\build\Davi_visits.exe with the Bis 8.0.0 weights beside it.
 setlocal
 if "%LIBTORCH%"=="" set "LIBTORCH=C:\Users\rafae\CLionProjects\santorini2025\extern\libtorch"

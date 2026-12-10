@@ -119,7 +119,14 @@ class Engine:
 
     def position(self, text: str, actions=()):
         """Raises PositionRefused (engine still usable) when the engine rejects the position."""
-        self.send(f"position {text}" + (" actions " + " ".join(map(str, actions)) if actions else ""))
+        self._position(f"position {text}" + (" actions " + " ".join(map(str, actions)) if actions else ""))
+
+    def position_state(self, text: str, phase, active, origin, previous_build, prebuilt):
+        """A mid-turn root from a corpus row's turn context; raises PositionRefused like position."""
+        self._position(f"positionstate {text} {phase} {active} {origin} {previous_build} {int(prebuilt)}")
+
+    def _position(self, command):
+        self.send(command)
         while True:
             tag, line = self._next()
             if line is None:

@@ -191,6 +191,29 @@ void Board::make_action(int action_idx) {
     _hash = _calculate_full_hash();
 }
 
+void Board::set_turn_state(int phase, int active, int origin, int previous_build, bool prebuilt) {
+    const auto god = get_current_god();
+    // After Hermes's power either worker builds: the build phase has no active worker.
+    const bool power_build = god == Constants::God::HERMES && phase == 1 && active < 0;
+    const bool moved = (phase == 1 && !power_build) || phase == 2 || phase == HERMES_SECOND_PHASE;
+    const auto square = [](int s) { return s >= -1 && s < 25; };
+    if (phase < 0 || phase > HERMES_SECOND_PHASE) throw std::invalid_argument("Invalid phase");
+    if (phase == PRE_MOVE_PHASE && god != Constants::God::PROMETHEUS) throw std::invalid_argument("Pre-move phase without Prometheus");
+    if (phase == HERMES_SECOND_PHASE && god != Constants::God::HERMES) throw std::invalid_argument("Hermes phase without Hermes");
+    if (!square(active) || !square(origin) || !square(previous_build)) throw std::invalid_argument("Invalid square");
+    if (moved && (active < 0 || origin < 0 || !_which_worker_is_here(active).has_value()))
+        throw std::invalid_argument("No worker on the active square");
+    if (phase == 2 && previous_build < 0) throw std::invalid_argument("Second build without a first");
+    _current_phase = phase;
+    _active_worker = moved ? active : -1;
+    _start_sq_of_turn = moved ? origin : -1;
+    _last_build_sq = previous_build;
+    _prometheus_built_early = prebuilt;
+    _last_move_height_diff = moved ? _blocks[active] - _blocks[origin] : 0;
+    _hermes_power = phase == HERMES_SECOND_PHASE || power_build;
+    _hash = _calculate_full_hash();
+}
+
 void Board::_end_turn() {
     int current_player_idx = (_turn == 1) ? 0 : 1;
 

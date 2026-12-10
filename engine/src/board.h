@@ -33,6 +33,11 @@ public:
     explicit Board(const std::string& position);
 
     void make_action(int action_idx);
+    // A mid-turn state from a corpus row's turn context (squares, -1 for none), in the engine's
+    // phases. The climb of the turn's move (Athena) is read from the heights, which still show it
+    // before the turn's only build. Hermes's power: the second walk (phase 4), or a build phase
+    // without an active worker.
+    void set_turn_state(int phase, int active, int origin, int previous_build, bool prebuilt);
     std::vector<int> generate_legal_actions() const;
     int check_state();
 
