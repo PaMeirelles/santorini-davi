@@ -51,6 +51,8 @@ def package(run):
             "executable_sha256": base["sha256"], "training_source_commit": recipe["source_commit"],
             "training_run": str(run), "training_recipe_sha256": sha256(run / "run-manifest.json"),
             "ladder": recipe["ladder"], "ladder_sha256": recipe["ladder_sha256"],
+            **({"visit_targets_run": spec["visits"], "visit_target_rows": spec["visit_target_rows"],
+                "visit_targets_sha256": spec["visit_targets_sha256"]} if spec.get("visits") else {}),
         })
         entries[name] = {"path": target.relative_to(root).as_posix(), "sha256": base["sha256"],
                          "files": {model.name: result["torchscript_sha256"]}}
