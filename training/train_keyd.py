@@ -47,7 +47,7 @@ class Variant:
     weighted: bool = True
     codename: str = "Keyd"
     trunk: tuple = ()  # plain conv trunk widths (train_policy_ablation.build_model); () = Davi's 64-128-256
-    visits: str = ""  # tb_visit_runs name: visit-distribution policy targets for its rows (Mirage)
+    visits: str = ""  # tb_visit_runs names, comma-separated: visit-distribution policy targets (Mirage)
 
     @property
     def engine(self):
@@ -136,7 +136,7 @@ def run_training(args, run):
     labels = {}
     for v in variants:
         if v.visits:
-            labels[v] = load_labels(v.visits, len(index[0]) + len(index[1]), index[2]).index(len(deviation))
+            labels[v] = load_labels(v.visits, index).index(len(deviation))
             print(f"{v.name}: {len(labels[v].rows)} rows with visit targets "
                   f"({100 * len(labels[v].rows) / len(deviation):.1f}% of training rows)", flush=True)
     recipe = {

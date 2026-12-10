@@ -1,8 +1,8 @@
 """Visit-distribution policy targets (Mirage) for rows of the frozen Bis/Knight/Lord corpus.
 
-Labels come from tb_visit_decisions (tuning/mirage_record.py) and are joined to training rows by
-corpus_decision: the fresh replays are segment 2 of split.npz, whose keep array maps a training
-row to its decision in replays/train.npy. Target: normalized root visit counts, or one-hot on the
+Labels come from tb_visit_decisions (tuning/mirage_record.py for the fresh replays,
+mirage_record_rows.py for any segment) and are joined to training rows by (corpus_segment,
+corpus_decision): split.npz's keep array of a segment maps its training rows to its decisions. Target: normalized root visit counts, or one-hot on the
 search's choice for win-check answers, proven wins and searches without visits.
 """
 import hashlib
@@ -39,33 +39,47 @@ class VisitLabels:
         return digest.hexdigest()
 
 
-def load_labels(run_name, segment_start, keep):
-    """Labels of the run's decisions that are training rows (global row ids)."""
+def load_labels(runs, keeps):
+    """Labels of the runs' decisions that are training rows (global row ids).
+
+    runs: tb_visit_runs names, comma-separated. keeps: split.npz's keep arrays, one per segment, in
+    row order; a decision is (corpus_segment, corpus_decision), and segment s's training rows start
+    after those of the segments before it."""
+    names = [r.strip() for r in runs.split(",") if r.strip()]
     conn = connect()
     with conn.cursor(name="visit_labels") as cur:
         cur.itersize = 50000
-        cur.execute("""SELECT corpus_decision, match_id, actions, child_visits, win_check, proven, best
+        cur.execute("""SELECT corpus_segment, corpus_decision, match_id, actions, child_visits, win_check, proven, best
                        FROM tb_visit_decisions d JOIN tb_visit_runs r USING (run_id)
-                       WHERE r.name = %s AND corpus_decision IS NOT NULL ORDER BY corpus_decision""", (run_name,))
+                       WHERE r.name = ANY(%s) AND corpus_decision IS NOT NULL
+                       ORDER BY corpus_segment, corpus_decision""", (names,))
         fetched = list(cur)
-    order = np.argsort(keep)
-    sorted_keep = keep[order]
-    rows, matches, best = [], [], []
+    starts = np.cumsum([0] + [len(k) for k in keeps])
+    sorted_keeps = []
+    for keep in keeps:
+        order = np.argsort(keep)
+        sorted_keeps.append((order, keep[order]))
+    rows, matches, best, seen = [], [], [], set()
     actions = np.full((len(fetched), K), -1, dtype=np.int16)
     probs = np.zeros((len(fetched), K), dtype=np.float32)
     n = 0
-    for decision, match, acts, visits, win_check, proven, chosen in fetched:
+    for segment, decision, match, acts, visits, win_check, proven, chosen in fetched:
+        order, sorted_keep = sorted_keeps[segment]
         at = np.searchsorted(sorted_keep, decision)
         if at == len(sorted_keep) or sorted_keep[at] != decision:
             continue  # not a training row of the split
+        row = int(starts[segment] + order[at])
+        if row in seen:
+            raise ValueError(f"decision {segment}/{decision} labelled by more than one run")
+        seen.add(row)
         total = float(sum(visits))
         if win_check or proven == 1 or total <= 0:
             actions[n, 0], probs[n, 0] = chosen, 1.0
         else:
             actions[n, :len(acts)] = acts
             probs[n, :len(acts)] = np.asarray(visits, dtype=np.float32) / total
-        rows.append(segment_start + order[at])
-        matches.append(match)
+        rows.append(row)
+        matches.append(-1 if match is None else match)
         best.append(chosen)
         n += 1
     return VisitLabels(np.asarray(rows, dtype=np.int64), actions[:n], probs[:n], np.asarray(best, dtype=np.int64),
