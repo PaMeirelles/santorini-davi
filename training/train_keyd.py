@@ -72,7 +72,11 @@ LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
         # target of the rows relabelled by a 3200-visit Lord search (mirage-rec-1, ~10% of the rows)
         # is the root visit distribution instead of the played move.
         Variant("mirage", "11.0.0", "none", small=True, weighted=False, codename="Mirage", trunk=(128, 256, 512),
-                visits="mirage-rec-1"))
+                visits="mirage-rec-1"),
+        # Mirage 11.1: the same recipe with ~30% of the rows relabelled: the fresh replays (mirage-rec-1)
+        # plus 2.1M old Glub self-play decisions searched from their own state (mirage-rec-glub).
+        Variant("mirage30", "11.1.0", "none", small=True, weighted=False, codename="Mirage", trunk=(128, 256, 512),
+                visits="mirage-rec-1,mirage-rec-glub"))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)
 
