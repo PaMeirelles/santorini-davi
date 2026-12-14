@@ -76,6 +76,9 @@ LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
         # Mirage 11.1: the same recipe with ~30% of the rows relabelled: the fresh replays (mirage-rec-1)
         # plus 2.1M old Glub self-play decisions searched from their own state (mirage-rec-glub).
         Variant("mirage30", "11.1.0", "none", small=True, weighted=False, codename="Mirage", trunk=(128, 256, 512),
+                visits="mirage-rec-1,mirage-rec-glub"),
+        # Mirage 11.2 extends the same visit run to about 60% corpus coverage.
+        Variant("mirage60", "11.2.0", "none", small=True, weighted=False, codename="Mirage", trunk=(128, 256, 512),
                 visits="mirage-rec-1,mirage-rec-glub"))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)
