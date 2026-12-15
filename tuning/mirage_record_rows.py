@@ -13,6 +13,7 @@ actions and the same visits as the turn start plus the turn's earlier actions.
 Every decision gets a fresh tree (no reuse within the turn), searched to the budget in root visits.
 Decisions: the segment's training rows of the split, shuffled with --seed, the first --decisions.
 Resumable: stored decisions are skipped. The segment's decision index is cached in data/mirage/.
+Use --exclude-run NAME to fill gaps without duplicating targets from another visit run.
 
 Usage: python mirage_record_rows.py run --name mirage-rec-glub --segment 0 --decisions N [--workers 4]
        python mirage_record_rows.py report --name mirage-rec-glub
@@ -65,11 +66,26 @@ def segment_index(segment):
         return z["game"], z["train"]
 
 
-def selected_decisions(segment, decisions, seed):
-    game, train = segment_index(segment)
+def selected_decisions(args, conn):
+    game, train = segment_index(args.segment)
+    if args.exclude_run:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT name FROM tb_visit_runs WHERE name = ANY(%s)", (args.exclude_run,)
+            )
+            missing = set(args.exclude_run) - {row[0] for row in cur}
+            if missing:
+                raise ValueError(f"Unknown visit runs to exclude: {sorted(missing)}")
+        with conn.cursor(name="existing_corpus_decisions") as cur:
+            cur.execute("""
+                SELECT corpus_decision FROM tb_visit_decisions JOIN tb_visit_runs USING (run_id)
+                WHERE name = ANY(%s) AND corpus_segment = %s AND corpus_decision IS NOT NULL
+            """, (args.exclude_run, args.segment))
+            while rows := cur.fetchmany(50_000):
+                train[np.fromiter((row[0] for row in rows), dtype=np.int64, count=len(rows))] = False
     picked = np.flatnonzero(train)
-    np.random.default_rng(seed).shuffle(picked)
-    return picked[:decisions], game
+    np.random.default_rng(args.seed).shuffle(picked)
+    return picked[:args.decisions], game
 
 
 def engine_state(row):
@@ -87,17 +103,20 @@ def engine_state(row):
 
 
 def settings_for(args):
-    return {"budget": args.budget, "seed": args.seed, "segment": args.segment, "segment_name": SEGMENTS[args.segment],
+    settings = {"budget": args.budget, "seed": args.seed, "segment": args.segment, "segment_name": SEGMENTS[args.segment],
             "corpus": str(FROZEN), "split_sha256": read_json(FROZEN / "data-manifest.json")["split_sha256"],
             "selection": "segment training rows, shuffled with seed, first N",
             "tree": "positionstate root from the row, fresh tree per decision, searched to budget",
             "cpuct": 1.4, "fpu_value": 0, "solver": 1, "win_check": 1, "batch": 32}
+    if args.exclude_run:
+        settings["exclude_runs"] = sorted(set(args.exclude_run))
+    return settings
 
 
 def work(args):
     conn = connect()
     run_id = ensure_run(conn, args.name, "reanalysis", ENGINE, build_id(), settings_for(args))
-    picked, game = selected_decisions(args.segment, args.decisions, args.seed)
+    picked, game = selected_decisions(args, conn)
     picked = np.sort(picked[args.shard::args.workers])  # in file order: fewer page faults
     rows = segment_rows(args.segment)
     with conn.cursor() as cur:
@@ -132,13 +151,15 @@ def work(args):
 
 
 def run(args):
-    picked, _ = selected_decisions(args.segment, args.decisions, args.seed)
     conn = connect()
+    picked, _ = selected_decisions(args, conn)
     ensure_run(conn, args.name, "reanalysis", ENGINE, build_id(), settings_for(args),
                f"Mirage: Lord 10.0.0 visit distributions for the {SEGMENTS[args.segment]} of its training corpus.")
     base = [sys.executable, str(Path(__file__).resolve()), "work", "--name", args.name, "--segment",
             str(args.segment), "--budget", str(args.budget), "--decisions", str(args.decisions), "--seed",
             str(args.seed), "--workers", str(args.workers)]
+    for name in args.exclude_run:
+        base.extend(("--exclude-run", name))
     procs = [subprocess.Popen(base + ["--shard", str(i)], cwd=HERE) for i in range(args.workers)]
     print(f"{len(picked)} training decisions of the {SEGMENTS[args.segment]}, {args.workers} workers at "
           f"{args.budget} visits", flush=True)
@@ -164,9 +185,12 @@ def main():
         p.add_argument("--seed", type=int, default=1)
         p.add_argument("--workers", type=int, default=4)
         p.add_argument("--shard", type=int, default=0)
+        p.add_argument("--exclude-run", action="append", default=[], help="skip decisions already labelled by NAME")
     rep = sub.add_parser("report")
     rep.add_argument("--name", required=True)
     args = ap.parse_args()
+    if args.cmd != "report" and args.name in args.exclude_run:
+        ap.error("A run cannot exclude itself")
     if args.cmd == "run":
         return run(args)
     if args.cmd == "work":
