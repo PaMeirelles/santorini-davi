@@ -168,6 +168,12 @@ def train_epoch(model, optimizer, variant, arrays, index, weights, epoch, budget
             if len(sel):
                 target = soft_tensor(labels.actions[numbers[sel]], labels.probs[numbers[sel]], view[sel], device)
                 soft = torch.from_numpy(sel).to(device), target
+                mix = getattr(variant, "value_mix", 0.0)
+                if mix:
+                    # Magnus: value target = (1 - mix) * game result + mix * search value (q mapped to [0, 1]).
+                    q = torch.from_numpy((labels.q[numbers[sel]] + 1) / 2).to(device)
+                    where = soft[0]
+                    yv = yv.index_copy(0, where, (1 - mix) * yv.index_select(0, where) + mix * q[:, None])
         losses = train_batch(model, optimizer, x, yv, yp, w, soft)
         sums += torch.stack(losses) * len(ids)
         completed += len(ids)

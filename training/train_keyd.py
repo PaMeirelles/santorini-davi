@@ -49,6 +49,7 @@ class Variant:
     trunk: tuple = ()  # plain conv trunk widths (train_policy_ablation.build_model); () = Davi's 64-128-256
     visits: str = ""  # tb_visit_runs names, comma-separated: visit-distribution policy targets (Mirage)
     require_full_visits: bool = False
+    value_mix: float = 0.0  # Magnus: weight of the search's root q in the value target (0 = game result only)
 
     @property
     def engine(self):
@@ -83,7 +84,15 @@ LONG = (Variant("linear-long", "9.0.1", "linear:1000:0.5:1.5"),
                 visits="mirage-rec-1,mirage-rec-glub"),
         Variant("mirage-full", "11.3.0", "none", small=True, weighted=False, codename="Mirage", trunk=(128, 256, 512),
                 visits="mirage-rec-1,mirage-rec-glub,mirage-rec-scratch,mirage-rec-fresh-fill",
-                require_full_visits=True))
+                require_full_visits=True),
+        # Magnus (Davi 13 candidate): Mirage 11.3.0's recipe with the value target blended between the
+        # game result and the 3200-visit root q of the same search that labels the policy.
+        Variant("magnus50", "13.0.0", "none", small=True, weighted=False, codename="Magnus", trunk=(128, 256, 512),
+                visits="mirage-rec-1,mirage-rec-glub,mirage-rec-scratch,mirage-rec-fresh-fill",
+                require_full_visits=True, value_mix=0.5),
+        Variant("magnus100", "13.0.1", "none", small=True, weighted=False, codename="Magnus", trunk=(128, 256, 512),
+                visits="mirage-rec-1,mirage-rec-glub,mirage-rec-scratch,mirage-rec-fresh-fill",
+                require_full_visits=True, value_mix=1.0))
 BY_NAME = {v.name: v for v in VARIANTS + LONG}
 FIRST_RUN = tuple(v.name for v in VARIANTS)
 
@@ -91,7 +100,8 @@ FIRST_RUN = tuple(v.name for v in VARIANTS)
 def recipe_variants(recipe):
     return [Variant(**{k: spec[k] for k in ("name", "version", "weighting", "small", "weighted")},
                     codename=spec.get("codename", "Keyd"), trunk=tuple(spec.get("trunk", ())),
-                    visits=spec.get("visits", ""), require_full_visits=spec.get("require_full_visits", False))
+                    visits=spec.get("visits", ""), require_full_visits=spec.get("require_full_visits", False),
+                    value_mix=spec.get("value_mix", 0.0))
             for spec in recipe["variants"]]
 
 
@@ -162,7 +172,7 @@ def run_training(args, run):
         "precision": "float32 with TF32 enabled", "torch": torch.__version__,
         "checkpoint_selection": "lowest validation policy cross-entropy under the variant's own weighting "
                                 "plus unweighted value BCE (the training objective)",
-        "variants": [{k: value for k, value in vars(v).items() if k != "require_full_visits" or value} | {"trunk": list(v.trunk), "engine": v.engine,
+        "variants": [{k: value for k, value in vars(v).items() if k not in ("require_full_visits", "value_mix") or value} | {"trunk": list(v.trunk), "engine": v.engine,
                                 "effective_sample_fraction": effective_fraction(variant_weights[v]),
                                 **({"visit_target_rows": len(labels[v].rows), "visit_targets_sha256": labels[v].sha256()}
                                    if v in labels else {})}

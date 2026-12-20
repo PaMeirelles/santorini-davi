@@ -23,8 +23,9 @@ K = 48  # max children per decision (44 seen)
 
 
 class VisitLabels:
-    def __init__(self, rows, actions, probs, best, matches):
+    def __init__(self, rows, actions, probs, best, matches, q=None):
         self.rows, self.actions, self.probs, self.best, self.matches = rows, actions, probs, best, matches
+        self.q = q  # root value of the search in [-1, 1], side to move (Magnus value targets)
         self.label_of = None
 
     def index(self, total_rows):
@@ -67,7 +68,7 @@ def load_labels(runs, keeps):
         best = np.empty(capacity, dtype=np.int64)
         with conn.cursor(name="visit_labels") as cur:
             cur.itersize = 50000
-            cur.execute("""SELECT corpus_segment, corpus_decision, match_id, actions, child_visits, win_check, proven, best
+            cur.execute("""SELECT corpus_segment, corpus_decision, match_id, actions, child_visits, win_check, proven, best, q
                            FROM tb_visit_decisions d JOIN tb_visit_runs r USING (run_id)
                            WHERE r.name = ANY(%s) AND corpus_decision IS NOT NULL
                            ORDER BY corpus_segment, corpus_decision""", (names,))
