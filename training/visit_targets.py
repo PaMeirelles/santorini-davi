@@ -66,13 +66,14 @@ def load_labels(runs, keeps):
         probs = np.empty((capacity, K), dtype=np.float32)
         matches = np.empty(capacity, dtype=np.int64)
         best = np.empty(capacity, dtype=np.int64)
+        root_q = np.empty(capacity, dtype=np.float32)
         with conn.cursor(name="visit_labels") as cur:
             cur.itersize = 50000
             cur.execute("""SELECT corpus_segment, corpus_decision, match_id, actions, child_visits, win_check, proven, best, q
                            FROM tb_visit_decisions d JOIN tb_visit_runs r USING (run_id)
                            WHERE r.name = ANY(%s) AND corpus_decision IS NOT NULL
                            ORDER BY corpus_segment, corpus_decision""", (names,))
-            for segment, decision, match, acts, visits, win_check, proven, chosen in cur:
+            for segment, decision, match, acts, visits, win_check, proven, chosen, q in cur:
                 order, sorted_keep = sorted_keeps[segment]
                 at = np.searchsorted(sorted_keep, decision)
                 if at == len(sorted_keep) or sorted_keep[at] != decision:
@@ -92,8 +93,10 @@ def load_labels(runs, keeps):
                 rows[n] = row
                 matches[n] = -1 if match is None else match
                 best[n] = chosen
+                # proven / win-check roots: the exact solved value, not the averaged backup
+                root_q[n] = 1.0 if (win_check or proven == 1) else -1.0 if proven == -1 else q
                 n += 1
-    return VisitLabels(rows[:n], actions[:n], probs[:n], best[:n], matches[:n])
+    return VisitLabels(rows[:n], actions[:n], probs[:n], best[:n], matches[:n], root_q[:n])
 
 
 def soft_tensor(actions, probs, views, device):
