@@ -11,6 +11,7 @@
 
 #include "board.h"
 #include "evaluation.h"
+#include "swing_clock.h"
 
 namespace Santorini {
 
@@ -41,9 +42,12 @@ inline SearchParams& search_params() {
     return params;
 }
 
-// What one search may spend. A tenth of time_ms is used unless a node or visit cap is given.
+// What one search may spend. A tenth of time_ms is used unless a node or visit cap is given,
+// or budget_ms (Gala's clock) says otherwise.
 struct SearchLimits {
     int time_ms = 1000;
+    std::optional<long> budget_ms;    // Gala: this move's time, from the remaining clock
+    bool clock_managed = false;       // the budget came from a game clock (time or node clock)
     std::optional<long> max_nodes;    // new evaluations, inherited visits not counted
     std::optional<long> max_visits;   // root visits, inherited visits counted
 };
@@ -373,7 +377,8 @@ inline SearchResult get_best_move(
     bool record_visits = false)
 {
     using Clock = std::chrono::steady_clock;
-    const auto end_time = Clock::now() + std::chrono::milliseconds(limits.time_ms / 10);
+    const auto end_time = Clock::now() + std::chrono::milliseconds(limits.budget_ms ? *limits.budget_ms
+                                                                                    : limits.time_ms / 10);
     Board board = turn_start;
     for (int action : prefix) board.make_action(action);
 
@@ -406,6 +411,16 @@ inline SearchResult get_best_move(
                 result.best_action_sequence.push_back(legal[0]);
                 after.make_action(legal[0]);
             }
+            return result;
+        }
+    }
+
+    // Gala: a forced turn (the only one that leaves the opponent no immediate win) is played
+    // without searching, so its clock goes to later moves.
+    if (SWING.on && SWING.forced && limits.clock_managed && prefix.empty() && !record_visits) {
+        if (auto forced = swing_forced_turn(board)) {
+            SearchResult result;
+            result.best_action_sequence = *forced;
             return result;
         }
     }

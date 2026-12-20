@@ -99,6 +99,8 @@ public:
                 bool output_reused = false;
                 bool output_visits = false;
                 SearchLimits limits;
+                long long gnodes = -1, bnodes = -1;   // Gala node clock: evaluations left for the game
+                bool output_total_nodes = false;
 
                 std::string token;
                 while (ss >> token) {
@@ -114,6 +116,12 @@ public:
                         output_reused = true;
                     } else if (token == "visits") {
                         output_visits = true;
+                    } else if (token == "totalnodes") {   // node clock: what the mediator charges
+                        output_total_nodes = true;
+                    } else if (token == "gnodes") {
+                        ss >> gnodes;
+                    } else if (token == "bnodes") {
+                        ss >> bnodes;
                     } else if (token == "depth" || token == "maxnodes") {  // maxnodes: mediator node matches; Davi counts evaluated nodes
                         long d;
                         if (ss >> d) {
@@ -127,9 +135,15 @@ public:
                     }
                 }
 
+                if (!limits.max_nodes && !limits.max_visits && gnodes > 0 && bnodes > 0) {
+                    limits.max_nodes = static_cast<long>(swing_budget(board->get_turn() == 1 ? gnodes : bnodes, *board, true));
+                    limits.clock_managed = true;
+                }
                 limits.time_ms = 1000 * 60 * 60 * 10;  // an hour of search under a node or visit cap
                 if (!limits.max_nodes && !limits.max_visits) {
                     limits.time_ms = (board->get_turn() == 1) ? gtime : btime;
+                    limits.budget_ms = static_cast<long>(swing_budget(limits.time_ms, *board, false));
+                    limits.clock_managed = true;
                 }
 
                 SearchResult result = get_best_move(*board, prefix, limits, batch_size, &tree, output_visits);
@@ -139,6 +153,9 @@ public:
                 }
                 if (output_nodes) {
                     std::cout << "info nodes " << result.nodes << std::endl;
+                }
+                if (output_total_nodes) {
+                    std::cout << "info totalnodes " << result.nodes << std::endl;
                 }
                 if (output_reused) {
                     std::cout << "info reused " << result.reused << std::endl;
@@ -165,6 +182,7 @@ public:
                     else if (name == "fpu_reduction") sp.fpu_reduction = std::stod(value);
                     else if (name == "solver") sp.solver = std::stoi(value) != 0;
                     else if (name == "win_check") sp.win_check = std::stoi(value) != 0;
+                    else if (set_swing_param(name, std::stod(value))) {}
                     else if (name == "reuse") {
                         sp.reuse = std::stoi(value) != 0;
                         if (!sp.reuse) tree.clear();
