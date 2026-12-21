@@ -1,4 +1,4 @@
-# Magnus unattended pipeline (2026-12-20): wait for lab #120's training, package both arms into
+﻿# Magnus unattended pipeline (2026-12-20): wait for lab #120's training, package both arms into
 # Gala 12.2.0's exe, then play each against Davi_12.2.0_Gala at node clock 1.5M (same setup as lab #119).
 # Every step is idempotent: rerun the lab experiment after a reboot and it picks up where it stopped
 # (training itself is resumed with `lab resume 120` / rerunning train_keyd.py on the same run dir).
@@ -61,7 +61,7 @@ Push-Location $med
 foreach ($a in $arms) {
     $out = "logs/magnus-$($a.Version)-vs-gala-12.2.0-nodeclock1.5M-balanced.jsonl"
     Say "NOTIFY starting $($a.Engine) vs Davi_12.2.0_Gala ($out)"
-    & $medPy -m play.nodeclock --pairs "$($a.Engine):Davi_12.2.0_Gala" --nodeclock-engines $a.Engine Davi_12.2.0_Gala --node-clock 1500000 --positions widowmaker21-balanced24x100-2blocks --limit 300 --seed 23 --workers 4 --out $out
+    & $medPy -m play.nodeclock --pairs "$($a.Engine):Davi_12.2.0_Gala" --nodeclock-engines $a.Engine Davi_12.2.0_Gala --node-clock 1500000 --positions widowmaker21-balanced24x100-2blocks --limit 300 --seed 23 --workers 2 --out $out
     if ($LASTEXITCODE -ne 0) { throw "match $($a.Engine) exited $LASTEXITCODE" }
     $summary = & $medPy analysis/results/timecontrol/nodeclock_summary.py $out $a.Engine Davi_12.2.0_Gala | Out-String
     Say "NOTIFY $($a.Engine) vs Gala done: $($summary.Trim() -replace '\s+', ' ')"
