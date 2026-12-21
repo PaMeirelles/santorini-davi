@@ -5,6 +5,7 @@
 $ErrorActionPreference = 'Stop'
 $magnus = 'C:\Users\rafae\CLionProjects\santorini-davi-magnus'
 $run = "$magnus\data\magnus\train-full"
+$trainTree = 'C:\Users\rafae\CLionProjects\santorini-davi-magnus-train'  # detached at ace8278: the commit the run manifest records
 $med = 'C:\Users\rafae\PycharmProjects\santoriniMediator'
 $medPy = "$med\.venv\Scripts\python.exe"
 $gala = "$med\engines\Davi\Gala\12.2.0"
@@ -14,11 +15,11 @@ function Say($m) { Write-Output ("{0:yyyy-MM-dd HH:mm} {1}" -f (Get-Date), $m) }
 
 # 1. training: wait for #120; if it is gone without results (e.g. reboot), resume it here.
 while (-not (Test-Path "$run\results.json")) {
-    $alive = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'train_keyd.py data/magnus/train-full' }
+    $alive = Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'train_keyd\.py.*train-full' }
     if (-not $alive) {
         Say 'training not running and not finished: resuming it inside the pipeline'
-        Push-Location $magnus
-        & python -u training/train_keyd.py data/magnus/train-full --offsets $offsets --variants magnus50 magnus100 --epochs 24
+        Push-Location $trainTree
+        & python -u training/train_keyd.py $run --offsets $offsets --variants magnus50 magnus100 --epochs 24
         if ($LASTEXITCODE -ne 0) { throw "training exited $LASTEXITCODE" }
         Pop-Location
     } else { Start-Sleep 300 }
