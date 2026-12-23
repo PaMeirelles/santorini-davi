@@ -13,4 +13,24 @@ The Magnus 50% root-value / 50% result model is epoch 17; SHA-256
 `889283126004eaa6decb543baa2e9d8c6a9a768a4e6786ad6bf610e0ae1af376`.
 The registered build and model are in the mediator's Davi/Magnus/13.0.0 directory.
 
-13.0.2 (100% root value, epoch 24) is being tested separately against Gala.
+Superseded by 13.0.2 on 2026-12-23.
+
+## 13.0.2 — Davi 13, accepted 2026-12-23
+
+The value target is the 3,200-visit root value alone, with no game result mixed in.
+It is the `magnus100` arm of `train_keyd.py` (labelled 13.0.1 there) at its last epoch, 24.
+13.0.1 itself is epoch 2, picked by validation against game results, and is undertrained.
+
+| Match | Games | Sweeps | Elo |
+| --- | --- | --- | --- |
+| vs Gala 12.2.0, node clock 1.5M | 176, stopped early | 28-8 | +80 [35, 128] |
+| vs 13.0.0 (50% blend, epoch 17) | 600 | 59-31 | +32 [11, 54] |
+| vs 13.0.3 (70% blend) | 386, stopped early | 34-29 at 371 games | +9 [-20, 39] at 371 games |
+| vs 13.0.4 (90% blend, solved positions exact) | 933, stopped early | 66-69 | -2 [-19, 15] at 920 games |
+
+13.0.4 was level after 9 hours (sweeps SPRT undecided), so the simpler target was kept.
+The blends stay on `experiment/magnus70` and `experiment/magnus90`, not merged.
+
+Same executable as Gala 12.2.0 (SHA-256 above). Model SHA-256
+`2b285bfa792f38cd934b61388a7618c87db3db9c6b936eae2a77106eb6dc990d`.
+The registered build and model are in the mediator's Davi/Magnus/13.0.2 directory.
