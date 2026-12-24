@@ -27,6 +27,7 @@ import random
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -38,6 +39,8 @@ HERE = Path(__file__).resolve().parent
 CORPUS = HERE.parents[1] / "santorini-davi-policy-elo/data/policy-head-elo-mapped/replays"
 EXE = HERE / "engines/lord_D/Davi_10.0.0_Lord_D.exe"
 ENGINE = "Davi_10.0.0_Lord"
+# Registered engine whose network labels -> visits build next to that network.
+TEACHERS = {ENGINE: EXE, "Davi_13.0.2_Magnus": HERE / "engines/magnus_D/Davi_13.0.2_Magnus_D.exe"}
 
 
 def turn_actions(eng, move):
@@ -97,32 +100,66 @@ def selected_games(corpus, games, seed):
     return train[:games]
 
 
+def copies(args):
+    """Repeated turn states are copied, not searched again (segments after the frozen corpus)."""
+    return args.segment > 2
+
+
+def shard_games(games, args):
+    """This worker's games. With copying, games from one start go to one worker (they share openings)."""
+    if copies(args):
+        return [g for g in games if zlib.crc32(g["position"].encode()) % args.workers == args.shard]
+    return games[args.shard::args.workers]
+
+
+def copy_decision(cur, run_id, args, source, target, match_id, ply, played):
+    """Stores the search of corpus decision source again as decision target."""
+    cur.execute("""
+        INSERT INTO tb_visit_decisions (run_id, match_id, ply, position, prefix, budget, phase, played,
+            visits, inherited, evaluations, q, proven, proof_dist, best, win_check,
+            actions, child_visits, child_q, child_prior, child_proven, child_proof_dist, seconds,
+            corpus_decision, corpus_segment)
+        SELECT run_id, %s, %s, position, prefix, budget, phase, CASE WHEN %s = ANY (actions) THEN %s END,
+            visits, inherited, evaluations, q, proven, proof_dist, best, win_check,
+            actions, child_visits, child_q, child_prior, child_proven, child_proof_dist, seconds,
+            %s, corpus_segment
+        FROM tb_visit_decisions
+        WHERE run_id = %s AND corpus_segment = %s AND corpus_decision = %s AND budget = %s
+        ON CONFLICT DO NOTHING""",
+        (match_id, ply, played, played, target, run_id, args.segment, source, args.budget))
+    return cur.rowcount == 1
+
+
 def settings_for(args):
-    manifest = json.loads((CORPUS / "manifest.json").read_text(encoding="utf-8"))
-    return {"budget": args.budget, "seed": args.seed,
-            "corpus": str(CORPUS), "corpus_train_sha256": manifest["files"]["train.npy"],
+    manifest = json.loads((args.corpus / "manifest.json").read_text(encoding="utf-8"))
+    # Only for new segments, so the settings of the segment 2 runs stay as stored.
+    repeats = {"repeats": "a turn state already searched by the same worker is copied"} if copies(args) else {}
+    return {**repeats, "budget": args.budget, "seed": args.seed,
+            "corpus": str(args.corpus), "corpus_train_sha256": manifest["files"]["train.npy"],
             "selection": "training games of postgres origin, shuffled with seed, first N",
             "tree": "newgame per turn, reuse within the turn, every decision topped up to budget",
             "cpuct": 1.4, "fpu_value": 0, "solver": 1, "win_check": 1, "batch": 32}
 
 
-def build_id():
+def build_id(exe=EXE):
     commit = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=HERE, capture_output=True,
                             text=True).stdout.strip()
-    return f"{EXE.name} mirage@{commit}"
+    return f"{exe.name} mirage@{commit}"
 
 
 def work(args):
     conn = connect()
-    run_id = ensure_run(conn, args.name, "reanalysis", ENGINE, build_id(), settings_for(args))
-    index, played = corpus_index(CORPUS)
-    games = selected_games(CORPUS, args.games, args.seed)[args.shard::args.workers]
+    run_id = ensure_run(conn, args.name, "reanalysis", args.teacher, build_id(TEACHERS[args.teacher]), settings_for(args))
+    index, played = corpus_index(args.corpus)
+    games = selected_games(args.corpus, args.games, args.seed)
+    games = shard_games(games, args)
     with conn.cursor() as cur:
         cur.execute("SELECT corpus_decision FROM tb_visit_decisions WHERE run_id = %s AND corpus_decision IS NOT NULL",
                     (run_id,))
         done = {r[0] for r in cur.fetchall()}
-    eng = Engine(EXE)
-    stats = {"games": 0, "skipped_games": 0, "decisions": 0, "refused": 0}
+    eng = Engine(TEACHERS[args.teacher])
+    stats = {"games": 0, "skipped_games": 0, "decisions": 0, "refused": 0, "copied": 0}
+    searched = {}  # turn state -> corpus decision that searched it
     for game in games:
         first, count = index[game["game"]]
         if all(d in done for d in range(first, first + count)):
@@ -142,7 +179,13 @@ def work(args):
                 eng.newgame()
                 for step, action in enumerate(rows):
                     decision = base + step
+                    state = hash((pos, *rows[:step]))
                     if decision in done:
+                        searched.setdefault(state, decision)
+                        continue
+                    if copies(args) and state in searched and copy_decision(
+                            cur, run_id, args, searched[state], decision, match.match_id, ply, action):
+                        stats["copied"] += 1
                         continue
                     try:
                         eng.position(pos, rows[:step])
@@ -153,7 +196,8 @@ def work(args):
                     out = eng.go(maxvisits=args.budget)
                     insert_decision(cur, run_id, match.match_id, ply, pos, rows[:step], args.budget, action,
                                     out, round(time.perf_counter() - t0, 3), corpus_decision=decision,
-                                    corpus_segment=2)
+                                    corpus_segment=args.segment)
+                    searched[state] = decision
                     stats["decisions"] += 1
         conn.commit()
         stats["games"] += 1
@@ -172,14 +216,15 @@ def counts(conn, name):
 
 
 def run(args):
-    games = selected_games(CORPUS, args.games, args.seed)
-    index, _ = corpus_index(CORPUS)
+    games = selected_games(args.corpus, args.games, args.seed)
+    index, _ = corpus_index(args.corpus)
     total = sum(index[g["game"]][1] for g in games)
     conn = connect()
-    ensure_run(conn, args.name, "reanalysis", ENGINE, build_id(), settings_for(args),
-               "Mirage: Lord 10.0.0 visit distributions for the fresh replays of its training corpus.")
+    ensure_run(conn, args.name, "reanalysis", args.teacher, build_id(TEACHERS[args.teacher]), settings_for(args),
+               f"{args.teacher} visit distributions for the replays in {args.corpus}.")
     base = [sys.executable, str(Path(__file__).resolve()), "work", "--name", args.name, "--budget", str(args.budget),
-            "--games", str(args.games), "--seed", str(args.seed), "--workers", str(args.workers)]
+            "--games", str(args.games), "--seed", str(args.seed), "--workers", str(args.workers),
+            "--corpus", str(args.corpus), "--segment", str(args.segment), "--teacher", args.teacher]
     procs = [subprocess.Popen(base + ["--shard", str(i)], cwd=HERE) for i in range(args.workers)]
     print(f"{len(games)} games, {total} corpus decisions, {args.workers} workers at {args.budget} visits", flush=True)
     start, first = time.time(), counts(conn, args.name)[0]
@@ -212,6 +257,9 @@ def main():
         p.add_argument("--seed", type=int, default=1)
         p.add_argument("--workers", type=int, default=3)
         p.add_argument("--shard", type=int, default=0)
+        p.add_argument("--corpus", type=Path, default=CORPUS, help="output of training/prepare_current_replays.py")
+        p.add_argument("--segment", type=int, default=2, help="corpus_segment stored with the decisions")
+        p.add_argument("--teacher", choices=sorted(TEACHERS), default=ENGINE)
     rep = sub.add_parser("report")
     rep.add_argument("--name", required=True)
     args = ap.parse_args()

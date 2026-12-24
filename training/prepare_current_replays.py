@@ -49,6 +49,47 @@ def replay_fingerprint(position, moves, engines):
     return hashlib.sha256((position + "|" + " ".join(moves) + "|" + "|".join(engines)).encode()).hexdigest()
 
 
+def previous_games(directories, splits, fingerprints, historical_moves, covered):
+    """Add the games of earlier snapshots of this script: they keep their split and are not repeated."""
+    for directory in directories:
+        log_lines = {}
+        digest = read_json(directory / "manifest.json")["files"]["games.jsonl"]
+        for row in read_lines(checked(directory / "games.jsonl", digest)):
+            splits[row["starting_d4"]] = int(row["validation"])
+            fingerprints.add(row["replay_sha256"])
+            if row.get("match_id") is not None:
+                covered.add(row["match_id"])
+            if row["source"] != "postgres":
+                log_lines.setdefault(row["source"], set()).add(row["line"])
+        # Log games may have been imported to PostgreSQL later under other engine names.
+        for name, lines in log_lines.items():
+            path = MEDIATOR / name
+            if not path.exists():
+                print(f"Missing log {name}: {len(lines)} earlier games can only be matched by engine names", flush=True)
+                continue
+            with path.open(encoding="utf-8-sig", errors="replace") as stream:
+                for number, line in enumerate(stream, 1):
+                    if number in lines:
+                        row = json.loads(line)
+                        historical_moves.add((row["position"], tuple(row["moves"])))
+
+
+def replay(job):
+    """(rows, None) of one game, or (None, reason)."""
+    board, moves, winner, number, validation, key, normal = job
+    try:
+        rows = game_rows(board, moves, winner, number, validation, normal_result=normal)
+        if len(rows) == 0 or (validation and rows["key"][0].decode() != key):
+            raise ValueError("Empty replay or first position differs from recorded start")
+        return rows, None
+    except (ValueError, IndexError, TypeError, AssertionError) as exc:
+        return None, str(exc)
+
+
+def init_worker():
+    sys.path.insert(0, str(MEDIATOR))
+
+
 def existing_games(old_glub, scratch):
     corpus = old_glub / "data/glub-61-corpus"
     old = read_json(old_glub / "data/glub-61-context/dataset.json")
@@ -127,21 +168,20 @@ def local_rows(logs, tracked_ids, counts):
                        "winner": 1 if result > 0 else -1, "result_type": "NTI"[abs(result) - 1]}
 
 
-def prepare(output, old_glub, scratch):
+def prepare(output, old_glub, scratch, previous=(), with_logs=True, workers=1):
     import itertools
+    from multiprocessing import Pool
 
     splits, fingerprints, historical_moves, tracked_ids = existing_games(old_glub, scratch)
+    previous_games(previous, splits, fingerprints, historical_moves, tracked_ids)
     counts, snapshot = Counter(), {}
     accepted, rejected = [], []
-    logs = sorted((MEDIATOR / "logs").rglob("*.jsonl"))
+    logs = sorted((MEDIATOR / "logs").rglob("*.jsonl")) if with_logs else []
     records = itertools.chain(database_rows(tracked_ids, snapshot), local_rows(logs, tracked_ids, counts))
     output.mkdir(parents=True, exist_ok=True)
-    with (output / "games.jsonl").open("w", encoding="utf-8") as meta:
+    def jobs():
         for number, record in enumerate(records, 1):
-            source = record["source"]
-            counts["postgres_scanned" if source == "postgres" else "log_scanned"] += 1
-            if number % 2000 == 0:
-                print(f"Scanned {number:,} additional replays, accepted {len(accepted):,}", flush=True)
+            counts["postgres_scanned" if record["source"] == "postgres" else "log_scanned"] += 1
             board, moves, engines = record["position"], record["moves"], record["engines"]
             if not board or not moves:
                 counts["empty_replays"] += 1
@@ -150,24 +190,28 @@ def prepare(output, old_glub, scratch):
             if fingerprint in fingerprints or (board, tuple(moves)) in historical_moves:
                 counts["already_represented_replays"] += 1
                 continue
+            # Fixed-node engines and option variants repeat whole games under other names: keep one.
+            fingerprints.add(fingerprint)
+            historical_moves.add((board, tuple(moves)))
             key = split_key(board)
             validation = splits.setdefault(key, split_for(key))
-            try:
-                rows = game_rows(board, moves, record["winner"], number, validation,
-                                 normal_result=record["result_type"] == "N")
-                if len(rows) == 0 or (validation and rows["key"][0].decode() != key):
-                    raise ValueError("Empty replay or first position differs from recorded start")
-            except (ValueError, IndexError, TypeError, AssertionError) as exc:
-                rejected.append({"source": source, "match_id": record.get("match_id"), "line": record.get("line"),
-                                 "reason": str(exc)})
-                continue
-            fingerprints.add(fingerprint)
-            accepted.append(rows)
-            meta.write(json.dumps({key: value for key, value in record.items() if key != "moves"} |
-                                  {"game": number, "validation": validation, "rows": len(rows),
-                                   "starting_d4": key, "replay_sha256": fingerprint}) + "\n")
-            counts["validation_games" if validation else "training_games"] += 1
-            counts["postgres_accepted" if source == "postgres" else "log_accepted"] += 1
+            meta = {k: v for k, v in record.items() if k != "moves"} | {
+                "game": number, "validation": validation, "starting_d4": key, "replay_sha256": fingerprint}
+            yield meta, (board, moves, record["winner"], number, validation, key, record["result_type"] == "N")
+
+    with (output / "games.jsonl").open("w", encoding="utf-8") as stream, Pool(workers, init_worker) as pool:
+        source = jobs()
+        while batch := list(itertools.islice(source, 4000)):
+            for (meta, _), (rows, reason) in zip(batch, pool.map(replay, [job for _, job in batch], chunksize=50)):
+                if rows is None:
+                    rejected.append({"source": meta["source"], "match_id": meta.get("match_id"),
+                                     "line": meta.get("line"), "reason": reason})
+                    continue
+                accepted.append(rows)
+                stream.write(json.dumps(meta | {"rows": len(rows)}) + "\n")
+                counts["validation_games" if meta["validation"] else "training_games"] += 1
+                counts["postgres_accepted" if meta["source"] == "postgres" else "log_accepted"] += 1
+            print(f"Accepted {len(accepted):,} games, rejected {len(rejected):,}", flush=True)
     if not accepted:
         raise ValueError("No additional replay rows")
     rows = np.concatenate(accepted)
@@ -199,10 +243,15 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--old-glub", type=Path, default=REPO.parent / "santorini-davi-glub-61")
     parser.add_argument("--scratch", type=Path, default=REPO.parent / "santorini-davi-explore")
+    parser.add_argument("--previous", type=Path, action="append", default=[],
+                        help="earlier output of this script whose games are already in the corpus")
+    parser.add_argument("--no-logs", action="store_true", help="PostgreSQL games only")
+    parser.add_argument("--workers", type=int, default=1)
     args = parser.parse_args()
     if (args.output / "manifest.json").exists():
         parser.error("Use a new output directory for a fresh replay snapshot")
-    prepare(args.output.resolve(), args.old_glub, args.scratch)
+    prepare(args.output.resolve(), args.old_glub, args.scratch,
+            [p.resolve() for p in args.previous], not args.no_logs, args.workers)
 
 
 if __name__ == "__main__":
