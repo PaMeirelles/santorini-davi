@@ -118,7 +118,9 @@ def existing_games(old_glub, scratch):
     return splits, fingerprints, historical_moves, covered
 
 
-def database_rows(tracked_ids, snapshot):
+def database_rows(tracked_ids, snapshot, historical_moves):
+    """New games. The start and moves of the games already covered go to historical_moves first:
+    fixed-node engines and option variants repeat whole games under other engine names."""
     sys.path.insert(0, str(MEDIATOR))
     from database.postgres.postgres_interface import reconstruct_position_str
 
@@ -129,6 +131,11 @@ def database_rows(tracked_ids, snapshot):
     with engine.connect() as connection:
         connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
         snapshot["max_postgres_match_id"] = connection.execute(text("SELECT max(match_id) FROM tb_matches")).scalar_one()
+        covered = frozenset(tracked_ids)
+        for row in connection.execution_options(yield_per=2048).execute(text(QUERY)):
+            if row.match_id in covered:
+                board = row.full_starting_pos or reconstruct_position_str(row.packed, row.gray_god, row.blue_god)
+                historical_moves.add((board, tuple(row.moves_text.splitlines())))
         for row in connection.execution_options(yield_per=2048).execute(text(QUERY)):
             if row.match_id in tracked_ids or row.winner_side is None or row.result_type not in ("N", "T", "I"):
                 continue
@@ -177,7 +184,7 @@ def prepare(output, old_glub, scratch, previous=(), with_logs=True, workers=1):
     counts, snapshot = Counter(), {}
     accepted, rejected = [], []
     logs = sorted((MEDIATOR / "logs").rglob("*.jsonl")) if with_logs else []
-    records = itertools.chain(database_rows(tracked_ids, snapshot), local_rows(logs, tracked_ids, counts))
+    records = itertools.chain(database_rows(tracked_ids, snapshot, historical_moves), local_rows(logs, tracked_ids, counts))
     output.mkdir(parents=True, exist_ok=True)
     def jobs():
         for number, record in enumerate(records, 1):

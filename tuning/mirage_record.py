@@ -43,11 +43,19 @@ ENGINE = "Davi_10.0.0_Lord"
 TEACHERS = {ENGINE: EXE, "Davi_13.0.2_Magnus": HERE / "engines/magnus_D/Davi_13.0.2_Magnus_D.exe"}
 
 
-def turn_actions(eng, move):
+def own_worker(pos, square):
+    """Whether the side to move has a worker on the square at the start of the turn."""
+    cell = ord(square[0]) - ord("a") + 5 * (int(square[1]) - 1)
+    return pos[2 * cell + 1] == ("G" if pos[50] == "0" else "B")
+
+
+def turn_actions(eng, move, pos):
     """turnactions, with the game logs' spelled-out Hermes double walk (c2c3c3c4c5: walk, walk,
-    build) collapsed to the engine's form (c2c4c5: start, final square, build) when needed."""
+    build) collapsed to the engine's form (c2c4c5: start, final square, build) when needed. With
+    an own worker on the middle square the text is two workers, the first entering the square the
+    second leaves, and is not collapsed."""
     actions, nxt = eng.turnactions(move)
-    if actions is None and len(move) == 10 and move[2:4] == move[4:6]:
+    if actions is None and len(move) == 10 and move[2:4] == move[4:6] and not own_worker(pos, move[4:6]):
         actions, nxt = eng.turnactions(move[:2] + move[6:])
     return actions, nxt
 
@@ -57,11 +65,13 @@ def line_up(eng, match, first, count, played):
 
     A turn's corpus actions must be the set turnactions reads from the move text (the corpus order
     is kept). Move texts the engine cannot read (Atlas domes written with D, Hermes moving both
-    workers) are lined up from the corpus actions with turnfromactions instead."""
-    turns, pos, cursor = [], match.position, first
+    workers) are lined up from the corpus actions with turnfromactions instead, and so are turns
+    where the corpus swaps which Hermes worker went where but reaches the same position. The one or
+    two actions the corpus may record after the winning move are left out."""
+    turns, pos, cursor, nxt = [], match.position, first, None
     for ply, move in enumerate(match.moves, start=1):
         eng.position(pos)
-        actions, nxt = turn_actions(eng, move)
+        actions, nxt = turn_actions(eng, move, pos)
         if actions is None:
             used, nxt = eng.turnfromactions([int(a) for a in played[cursor:first + count]])
             if used is None:
@@ -69,13 +79,17 @@ def line_up(eng, match, first, count, played):
             actions = [int(a) for a in played[cursor:cursor + used]]
         rows = [int(a) for a in played[cursor:cursor + len(actions)]]
         if sorted(rows) != sorted(actions):
-            return None, "action set differs"
+            used, same = eng.turnfromactions([int(a) for a in played[cursor:first + count]])
+            if used is None or same != nxt:
+                return None, "action set differs"
+            rows = [int(a) for a in played[cursor:cursor + used]]
         turns.append((ply, pos, rows, cursor))
-        cursor += len(actions)
+        cursor += len(rows)
         if nxt == "won":
             break
         pos = nxt
-    if cursor != first + count:
+    left = first + count - cursor
+    if left and not (nxt == "won" and 0 < left <= 2):
         return None, "decision count differs"
     return turns, None
 
