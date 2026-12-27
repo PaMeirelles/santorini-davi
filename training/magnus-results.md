@@ -34,3 +34,22 @@ The blends stay on `experiment/magnus70` and `experiment/magnus90`, not merged.
 Same executable as Gala 12.2.0 (SHA-256 above). Model SHA-256
 `2b285bfa792f38cd934b61388a7618c87db3db9c6b936eae2a77106eb6dc990d`.
 The registered build and model are in the mediator's Davi/Magnus/13.0.2 directory.
+
+Superseded by 13.1.0 on 2026-12-27.
+
+## 13.1.0 — top Davi, accepted 2026-12-27
+
+The recipe and executable of 13.0.2, trained on 19.27 million decisions, 64% more. The added ones come from games
+stored after the frozen corpus and are labelled by 13.0.2 at 3,200 visits; the frozen corpus keeps Lord's labels.
+Trained by `train_extended.py`, last epoch (24), packaged by `package_extended.py`.
+
+| Match | Games | Sweeps | Elo |
+| --- | --- | --- | --- |
+| vs 13.0.2, node budgets p50, widowmaker21-balanced24x100-2blocks | 489, stopped by the sweeps SPRT (H1 53.75%) | 63-20 | about +60, flattered by the early stop |
+
+No timed match was played. Epoch 24 against 13.0.2 on held-out games: added games policy 0.9727 (0.9845), value
+0.4249 (0.4411); frozen games policy 1.1038 (1.1025), value 0.5772 (0.5944).
+
+Same executable as 13.0.2. Model SHA-256
+`c70a0e8d1dd82e2102096cc89e892c63436704731e570a34f8f150ff5e5c6a1f`.
+The registered build and model are in the mediator's Davi/Magnus/13.1.0 directory.
